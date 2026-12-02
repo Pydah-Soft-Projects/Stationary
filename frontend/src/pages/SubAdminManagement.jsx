@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Users,
   Plus,
@@ -16,7 +16,8 @@ import {
   Lock,
   RefreshCw,
   UserPlus,
-  Shield
+  Shield,
+  ChevronDown
 } from 'lucide-react';
 import { apiUrl } from '../utils/api';
 import { parsePermission, permissionsToObject, objectToPermissions } from '../utils/permissions';
@@ -135,6 +136,25 @@ const getAllPermissionKeys = () => {
   return keys;
 };
 
+const getUserAssignedCollegesList = (user) => {
+  if (!user) return [];
+  if (Array.isArray(user.assignedColleges) && user.assignedColleges.length > 0) {
+    return user.assignedColleges.filter(Boolean);
+  }
+  const single = user.assignedCollege || user.assignedBranch;
+  return single ? [single] : [];
+};
+
+const extractAssignedCollegeIds = (user) => {
+  const list = getUserAssignedCollegesList(user);
+  return [...new Set(
+    list
+      .map(c => (c && typeof c === 'object' ? c._id : c))
+      .filter(Boolean)
+      .map(String)
+  )];
+};
+
 // SubAdmin Modal component for creating/editing users
 const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] }) => {
   const [name, setName] = useState(subAdmin?.name || '');
@@ -144,13 +164,16 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
   const [permissions, setPermissions] = useState({}); // Object format: { 'key': 'view' | 'full' }
   const [courses, setCourses] = useState([]);
   const [colleges, setColleges] = useState([]);
-  const [assignedCollege, setAssignedCollege] = useState(subAdmin?.assignedCollege?._id || subAdmin?.assignedCollege || subAdmin?.assignedBranch?._id || subAdmin?.assignedBranch || '');
+  const [assignedColleges, setAssignedColleges] = useState(() => extractAssignedCollegeIds(subAdmin));
+  const [collegeDropdownOpen, setCollegeDropdownOpen] = useState(false);
+  const collegeDropdownRef = useRef(null);
   const [coursePermissions, setCoursePermissions] = useState({}); // Object format: { 'course-name': 'view' | 'full' }
   const [employeeInfo, setEmployeeInfo] = useState(subAdmin?.employeeDetails || null);
   const [isHrmsEmployee, setIsHrmsEmployee] = useState(!!subAdmin?.isHrmsEmployee);
   const [modalSearchQuery, setModalSearchQuery] = useState('');
   const [modalSearchResults, setModalSearchResults] = useState([]);
   const [modalSearching, setModalSearching] = useState(false);
+  const [modalSearchError, setModalSearchError] = useState('');
 
   // Fetch courses and branches when modal opens
   useEffect(() => {
@@ -194,26 +217,44 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
     if (trimmed.length < 2) {
       setModalSearchResults([]);
       setModalSearching(false);
+      setModalSearchError('');
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       setModalSearching(true);
+      setModalSearchError('');
       try {
-        const res = await fetch(apiUrl(`/api/employees?search=${encodeURIComponent(trimmed)}&limit=5`));
+        const res = await fetch(
+          apiUrl(`/api/employees?search=${encodeURIComponent(trimmed)}&limit=25`),
+          { signal: controller.signal }
+        );
         if (res.ok) {
           const data = await res.json();
           const rows = data.rows || (Array.isArray(data) ? data : []);
           setModalSearchResults(rows);
+        } else {
+          setModalSearchResults([]);
+          setModalSearchError('Failed to search HRMS employees.');
         }
       } catch (err) {
-        console.warn('Failed to search employee in modal:', err);
+        if (err.name !== 'AbortError') {
+          console.warn('Failed to search employee in modal:', err);
+          setModalSearchResults([]);
+          setModalSearchError('Unable to reach HRMS employee search.');
+        }
       } finally {
-        setModalSearching(false);
+        if (!controller.signal.aborted) {
+          setModalSearching(false);
+        }
       }
     }, 300);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [modalSearchQuery]);
 
   useEffect(() => {
@@ -227,6 +268,7 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
       setIsHrmsEmployee(!!subAdmin?.isHrmsEmployee);
       setModalSearchQuery('');
       setModalSearchResults([]);
+      setModalSearchError('');
 
       let sourcePerms = Array.isArray(subAdmin?.permissions) ? subAdmin.permissions : [];
 
@@ -252,10 +294,24 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
       });
       setCoursePermissions(coursePerms);
 
-      // Set assigned branch
-      setAssignedCollege(subAdmin?.assignedCollege?._id || subAdmin?.assignedCollege || subAdmin?.assignedBranch?._id || subAdmin?.assignedBranch || '');
+      // Set assigned colleges (supports single legacy field and multi-college array)
+      setAssignedColleges(extractAssignedCollegeIds(subAdmin));
+      setCollegeDropdownOpen(false);
     }
   }, [isOpen, subAdmin, availableRoles]);
+
+  // Close college multi-select dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (collegeDropdownRef.current && !collegeDropdownRef.current.contains(e.target)) {
+        setCollegeDropdownOpen(false);
+      }
+    };
+    if (collegeDropdownOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [collegeDropdownOpen]);
 
   if (!isOpen) return null;
 
@@ -327,6 +383,15 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
     }
   };
 
+  const handleToggleCollege = (collegeId) => {
+    const idStr = String(collegeId);
+    setAssignedColleges(prev =>
+      prev.includes(idStr)
+        ? prev.filter(id => id !== idStr)
+        : [...prev, idStr]
+    );
+  };
+
   const handleSubmit = (e) => {
     e.preventDefault();
     const isLinkedEmployee = !!subAdmin?.id || !!isHrmsEmployee || !!employeeInfo;
@@ -342,8 +407,9 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
       empNo: empNo ? empNo.trim() : (employeeInfo?.empNo || undefined),
       role: submissionRole,
       permissions: cleanedPermissions,
-      assignedCollege: assignedCollege || null,
-      assignedBranch: assignedCollege || null,
+      assignedColleges,
+      assignedCollege: assignedColleges[0] || null,
+      assignedBranch: assignedColleges[0] || null,
       ...(password && { password }),
     });
     onClose();
@@ -363,7 +429,7 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
         <form onSubmit={handleSubmit}>
           {/* Employee Info Header Banner if selected */}
           {employeeInfo ? (
-            <div className="mb-6 p-4 bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl flex items-center justify-between">
+            <div className="mb-6 p-4 bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 rounded-2xl flex items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="font-bold text-gray-900 text-base">{employeeInfo.name}</h3>
@@ -377,9 +443,25 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
                   {employeeInfo.division && <span>Division: <strong className="text-gray-800">{employeeInfo.division}</strong></span>}
                 </p>
               </div>
-              <span className="text-xs font-semibold px-2.5 py-1 bg-blue-100 text-blue-800 rounded-lg whitespace-nowrap">
-                HRMS Employee
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold px-2.5 py-1 bg-blue-100 text-blue-800 rounded-lg whitespace-nowrap">
+                  HRMS Employee
+                </span>
+                {!subAdmin?.id && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmployeeInfo(null);
+                      setIsHrmsEmployee(false);
+                      setName('');
+                      setEmpNo('');
+                    }}
+                    className="text-xs font-semibold px-2.5 py-1 bg-white border border-gray-300 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
             </div>
           ) : !subAdmin?.id && (
             <div className="mb-6 p-4 bg-slate-50 border border-slate-200 rounded-2xl">
@@ -393,33 +475,44 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
                   value={modalSearchQuery}
                   onChange={(e) => setModalSearchQuery(e.target.value)}
                   placeholder="Type employee name or Emp ID to search HRMS..."
-                  className="w-full px-3.5 py-2 text-sm bg-white border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3.5 py-2 pr-20 text-sm bg-white border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 {modalSearching && (
                   <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-gray-400">Searching...</span>
                 )}
               </div>
+              {modalSearchError && (
+                <p className="mt-2 text-xs text-red-600">{modalSearchError}</p>
+              )}
+              {!modalSearching && !modalSearchError && modalSearchQuery.trim().length >= 2 && modalSearchResults.length === 0 && (
+                <p className="mt-2 text-xs text-gray-500">
+                  No employees found matching &ldquo;{modalSearchQuery.trim()}&rdquo;.
+                </p>
+              )}
               {modalSearchResults.length > 0 && (
-                <div className="mt-2 bg-white border border-gray-200 rounded-xl shadow-lg max-h-48 overflow-y-auto divide-y divide-gray-100">
+                <div className="mt-2 bg-white border border-gray-200 rounded-xl shadow-lg max-h-56 overflow-y-auto divide-y divide-gray-100">
                   {modalSearchResults.map((emp) => (
                     <div
                       key={emp.id}
                       onClick={() => {
-                        setName(emp.name || emp.empNo);
-                        setEmpNo(emp.empNo || '');
+                        setName(emp.name && emp.name !== 'Unknown' ? emp.name : (emp.empNo || ''));
+                        setEmpNo(emp.empNo && emp.empNo !== 'N/A' ? emp.empNo : '');
                         setEmployeeInfo(emp);
                         setIsHrmsEmployee(true);
                         setModalSearchResults([]);
                         setModalSearchQuery('');
+                        setModalSearchError('');
                       }}
                       className="p-2.5 hover:bg-blue-50 cursor-pointer flex items-center justify-between text-xs"
                     >
-                      <div>
+                      <div className="min-w-0 pr-2">
                         <span className="font-semibold text-gray-900">{emp.name}</span>
                         <span className="ml-2 text-gray-500 font-mono">({emp.empNo})</span>
-                        <span className="ml-2 text-gray-400">{emp.department || ''}</span>
+                        {emp.department && emp.department !== 'N/A' && (
+                          <span className="ml-2 text-gray-400">{emp.department}</span>
+                        )}
                       </div>
-                      <span className="text-blue-600 font-medium hover:underline">Select</span>
+                      <span className="text-blue-600 font-medium hover:underline flex-shrink-0">Select</span>
                     </div>
                   ))}
                 </div>
@@ -505,26 +598,129 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
           </div>
 
           <div className="mb-6">
-            <label htmlFor="assignedCollege" className="block text-sm font-semibold text-gray-700 mb-2">Assigned College (Optional)</label>
-            <p className="text-xs text-gray-500 mb-2">Assigning a college links stock deductions to that specific location.</p>
-            <div className="relative">
-              <select
+            <label className="block text-sm font-semibold text-gray-700 mb-2">
+              Assigned College (Optional)
+              {assignedColleges.length > 0 && (
+                <span className="ml-2 text-xs font-medium text-indigo-600">
+                  ({assignedColleges.length} selected)
+                </span>
+              )}
+            </label>
+            <p className="text-xs text-gray-500 mb-2">Assigning one or more colleges links stock deductions to those locations.</p>
+            <div className="relative" ref={collegeDropdownRef}>
+              <button
+                type="button"
                 id="assignedCollege"
-                className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all duration-200 appearance-none bg-white"
-                value={assignedCollege}
-                onChange={(e) => setAssignedCollege(e.target.value)}
+                onClick={() => setCollegeDropdownOpen(prev => !prev)}
+                className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all duration-200 bg-white flex items-center justify-between text-left"
               >
-                <option value="">-- No College Assigned (Global/Admin) --</option>
-                {colleges.map((college) => (
-                  <option key={college._id} value={college._id}>
-                    {college.name} {college.location ? `(${college.location})` : ''}
-                  </option>
-                ))}
-              </select>
-              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-gray-500">
-                <svg className="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z" /></svg>
-              </div>
+                <span className="truncate pr-2 text-sm text-gray-800">
+                  {assignedColleges.length === 0 ? (
+                    '-- No College Assigned (Global/Admin) --'
+                  ) : assignedColleges.length === 1 ? (
+                    (() => {
+                      const matched = colleges.find(c => String(c._id) === String(assignedColleges[0]));
+                      return matched
+                        ? `${matched.name}${matched.location ? ` (${matched.location})` : ''}`
+                        : '1 college selected';
+                    })()
+                  ) : (
+                    `${assignedColleges.length} colleges selected`
+                  )}
+                </span>
+                <ChevronDown
+                  size={16}
+                  className={`text-gray-500 transition-transform duration-150 flex-shrink-0 ${collegeDropdownOpen ? 'rotate-180 text-indigo-600' : ''}`}
+                />
+              </button>
+
+              {collegeDropdownOpen && (
+                <div className="absolute left-0 right-0 mt-1.5 bg-white border border-gray-200 rounded-xl shadow-xl z-50 overflow-hidden">
+                  <div className="flex items-center justify-between px-3 py-2 bg-gray-50 border-b border-gray-100 text-xs">
+                    <span className="font-semibold text-gray-600 uppercase tracking-wider">
+                      Select Colleges
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {colleges.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setAssignedColleges(colleges.map(c => String(c._id)))}
+                          className="text-indigo-600 hover:text-indigo-800 font-medium"
+                        >
+                          Select All
+                        </button>
+                      )}
+                      {assignedColleges.length > 0 && (
+                        <>
+                          <span className="text-gray-300">|</span>
+                          <button
+                            type="button"
+                            onClick={() => setAssignedColleges([])}
+                            className="text-gray-500 hover:text-gray-700 font-medium"
+                          >
+                            Clear
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-56 overflow-y-auto divide-y divide-gray-100 p-1">
+                    {colleges.length === 0 ? (
+                      <div className="px-3 py-3 text-xs text-gray-500 text-center">No colleges available</div>
+                    ) : (
+                      colleges.map((college) => {
+                        const collegeIdStr = String(college._id);
+                        const isChecked = assignedColleges.includes(collegeIdStr);
+                        return (
+                          <label
+                            key={collegeIdStr}
+                            className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors ${
+                              isChecked ? 'bg-indigo-50 text-indigo-900 font-medium' : 'text-gray-700 hover:bg-gray-50'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => handleToggleCollege(collegeIdStr)}
+                              className="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer flex-shrink-0"
+                            />
+                            <span className="truncate flex-1 select-none">
+                              {college.name} {college.location ? `(${college.location})` : ''}
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {assignedColleges.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {assignedColleges.map((colId) => {
+                  const colObj = colleges.find(c => String(c._id) === String(colId));
+                  if (!colObj) return null;
+                  return (
+                    <span
+                      key={colId}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-full text-xs font-medium"
+                    >
+                      {colObj.name}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCollege(colId)}
+                        className="hover:text-indigo-900 ml-0.5"
+                        title="Remove college"
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Permissions Section */}
@@ -1357,8 +1553,9 @@ const SubAdminManagement = ({ currentUser }) => {
     const q = searchQuery.toLowerCase().trim();
     const nameMatch = sa.name && sa.name.toLowerCase().includes(q);
     const roleMatch = sa.role && sa.role.toLowerCase().includes(q);
-    const collegeMatch = (sa.assignedCollege?.name && sa.assignedCollege.name.toLowerCase().includes(q)) ||
-      (sa.assignedBranch?.name && sa.assignedBranch.name.toLowerCase().includes(q));
+    const collegeMatch = getUserAssignedCollegesList(sa).some(
+      (c) => c?.name && c.name.toLowerCase().includes(q)
+    );
     const empNameMatch = sa.employeeName && sa.employeeName.toLowerCase().includes(q);
     const empNoMatch = sa.empNo && sa.empNo.toLowerCase().includes(q);
     return nameMatch || roleMatch || collegeMatch || empNameMatch || empNoMatch;
@@ -1518,11 +1715,14 @@ const SubAdminManagement = ({ currentUser }) => {
                                 }`}>
                                   {subAdmin.role || 'Editor'}
                                 </span>
-                                {(subAdmin.assignedCollege || subAdmin.assignedBranch) && (
-                                  <span className="text-xs font-medium text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">
-                                    📍 {(subAdmin.assignedCollege?.name || subAdmin.assignedBranch?.name || 'College Assigned')}
+                                {getUserAssignedCollegesList(subAdmin).map((collegeItem, colIdx) => (
+                                  <span
+                                    key={collegeItem?._id || collegeItem || colIdx}
+                                    className="text-xs font-medium text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full"
+                                  >
+                                    📍 {collegeItem?.name || 'College Assigned'}
                                   </span>
-                                )}
+                                ))}
                               </div>
                               {Array.isArray(subAdmin.permissions) && subAdmin.permissions.length > 0 && (
                                 <div className="mt-2 flex flex-wrap gap-1">

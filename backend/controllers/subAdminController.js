@@ -4,6 +4,62 @@ const { SubAdmin, Role } = require('../models/subAdminModel');
 const { UserAudit } = require('../models/auditLogModel');
 const { getEmployeeConnection, connectEmployeeDB } = require('../config/employeeDb');
 
+// Helper: normalize assigned colleges array from array or single field
+function normalizeAssignedCollegeIds(assignedColleges, assignedCollege, assignedBranch) {
+  let ids = [];
+  if (Array.isArray(assignedColleges)) {
+    ids = assignedColleges
+      .map((c) => (c && typeof c === 'object' ? c._id : c))
+      .filter(Boolean);
+  } else {
+    const single = assignedCollege || assignedBranch;
+    if (single) {
+      ids = [typeof single === 'object' ? single._id : single].filter(Boolean);
+    }
+  }
+  return [...new Set(ids.map((id) => String(id)))];
+}
+
+// Helper: resolve primary college & full colleges list consistently
+function resolveUserColleges(doc) {
+  if (!doc) return { primaryCollege: null, collegesList: [] };
+  const legacyCollege = doc.assignedCollege || doc.assignedBranch || null;
+  const rawList = Array.isArray(doc.assignedColleges) && doc.assignedColleges.length > 0
+    ? doc.assignedColleges
+    : (legacyCollege ? [legacyCollege] : []);
+  const collegesList = rawList.filter(Boolean);
+  const primaryCollege = collegesList[0] || legacyCollege || null;
+  return { primaryCollege, collegesList };
+}
+
+// Helper: resolve HRMS employee name/empNo using case-insensitive match
+async function findHrmsEmployeeByKey(conn, rawKey) {
+  if (!conn || !rawKey) return null;
+  const searchKey = String(rawKey).trim();
+  if (!searchKey) return null;
+  const escaped = searchKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const orConditions = [
+    { emp_no: searchKey },
+    { emp_no: { $regex: `^${escaped}$`, $options: 'i' } },
+    { employee_name: { $regex: `^${escaped}$`, $options: 'i' } },
+    { name: { $regex: `^${escaped}$`, $options: 'i' } },
+    { full_name: { $regex: `^${escaped}$`, $options: 'i' } },
+    { 'dynamicFields.employee_name': { $regex: `^${escaped}$`, $options: 'i' } },
+  ];
+  if (/^\d+$/.test(searchKey)) {
+    orConditions.push({ emp_no: Number(searchKey) });
+  }
+  const emp = await conn.collection('employees').findOne(
+    { $or: orConditions },
+    { projection: { employee_name: 1, name: 1, full_name: 1, emp_no: 1, empNo: 1, dynamicFields: 1 } }
+  );
+  if (!emp) return null;
+  return {
+    employeeName: emp.employee_name || emp.name || emp.full_name || emp.dynamicFields?.employee_name || null,
+    empNo: emp.emp_no || emp.empNo || emp.dynamicFields?.emp_no || null,
+  };
+}
+
 // System default roles
 const DEFAULT_SYSTEM_ROLES = [
   {
@@ -292,8 +348,9 @@ const deleteRole = asyncHandler(async (req, res) => {
 // GET /api/subadmins
 const listSubAdmins = asyncHandler(async (req, res) => {
   const subadmins = await SubAdmin.find({})
-    .populate('assignedCollege', 'name')
-    .populate('assignedBranch', 'name')
+    .populate('assignedCollege', 'name location')
+    .populate('assignedBranch', 'name location')
+    .populate('assignedColleges', 'name location')
     .select('-password');
     
   let conn = getEmployeeConnection();
@@ -304,7 +361,7 @@ const listSubAdmins = asyncHandler(async (req, res) => {
   }
 
   const results = await Promise.all(subadmins.map(async (sa) => {
-    const college = sa.assignedCollege || sa.assignedBranch;
+    const { primaryCollege, collegesList } = resolveUserColleges(sa);
     let employeeName = null;
     let empNo = sa.empNo || null;
 
@@ -316,24 +373,18 @@ const listSubAdmins = asyncHandler(async (req, res) => {
         employeeName: 'Administrator',
         role: 'Administrator', 
         permissions: sa.permissions || [], 
-        assignedCollege: college,
-        assignedBranch: college
+        assignedCollege: primaryCollege,
+        assignedBranch: primaryCollege,
+        assignedColleges: collegesList
       };
     }
 
     if (conn) {
       try {
-        const searchKey = String(sa.empNo || sa.name || '').trim();
-        const escaped = searchKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const emp = await conn.collection('employees').findOne({
-          $or: [
-            { emp_no: searchKey },
-            { employee_name: { $regex: `^${escaped}$`, $options: 'i' } }
-          ]
-        }, { projection: { employee_name: 1, emp_no: 1 } });
+        const emp = await findHrmsEmployeeByKey(conn, sa.empNo || sa.name);
         if (emp) {
-          employeeName = emp.employee_name;
-          if (!empNo) empNo = emp.emp_no;
+          employeeName = emp.employeeName;
+          if (!empNo && emp.empNo) empNo = emp.empNo;
         }
       } catch (err) {}
     }
@@ -345,8 +396,9 @@ const listSubAdmins = asyncHandler(async (req, res) => {
       employeeName,
       role: sa.role, 
       permissions: sa.permissions || [], 
-      assignedCollege: college,
-      assignedBranch: college
+      assignedCollege: primaryCollege,
+      assignedBranch: primaryCollege,
+      assignedColleges: collegesList
     };
   }));
 
@@ -355,9 +407,10 @@ const listSubAdmins = asyncHandler(async (req, res) => {
 
 // POST /api/subadmins
 const createSubAdmin = asyncHandler(async (req, res) => {
-  const { name, empNo, password, role, permissions, assignedCollege, assignedBranch } = req.body;
+  const { name, empNo, password, role, permissions, assignedCollege, assignedBranch, assignedColleges } = req.body;
   
-  const targetCollege = assignedCollege || assignedBranch;
+  const targetColleges = normalizeAssignedCollegeIds(assignedColleges, assignedCollege, assignedBranch);
+  const primaryTargetCollege = targetColleges[0] || null;
 
   if (!name && !empNo) {
     res.status(400);
@@ -382,6 +435,7 @@ const createSubAdmin = asyncHandler(async (req, res) => {
       const emp = await conn.collection('employees').findOne({
         $or: [
           { emp_no: searchKey },
+          { emp_no: { $regex: `^${escaped}$`, $options: 'i' } },
           { email: searchKey.toLowerCase() },
           { phone_number: searchKey },
           { employee_name: { $regex: `^${escaped}$`, $options: 'i' } }
@@ -420,9 +474,13 @@ const createSubAdmin = asyncHandler(async (req, res) => {
     password: finalPassword, 
     role: role || 'Editor', 
     permissions: permissions || [], 
-    assignedCollege: targetCollege || null 
+    assignedCollege: primaryTargetCollege,
+    assignedColleges: targetColleges
   });
-  await created.populate('assignedCollege', 'name');
+  await created.populate([
+    { path: 'assignedCollege', select: 'name location' },
+    { path: 'assignedColleges', select: 'name location' },
+  ]);
 
   let employeeName = null;
   let resolvedEmpNo = created.empNo || null;
@@ -434,20 +492,16 @@ const createSubAdmin = asyncHandler(async (req, res) => {
   }
   if (empConn) {
     try {
-      const searchKey = String(created.empNo || created.name || '').trim();
-      const escaped = searchKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const emp = await empConn.collection('employees').findOne({
-        $or: [
-          { emp_no: searchKey },
-          { employee_name: { $regex: `^${escaped}$`, $options: 'i' } }
-        ]
-      }, { projection: { employee_name: 1, emp_no: 1 } });
+      const emp = await findHrmsEmployeeByKey(empConn, created.empNo || created.name);
       if (emp) {
-        employeeName = emp.employee_name;
-        if (!resolvedEmpNo) resolvedEmpNo = emp.emp_no;
+        employeeName = emp.employeeName;
+        if (!resolvedEmpNo && emp.empNo) resolvedEmpNo = emp.empNo;
       }
     } catch (err) {}
   }
+
+  const { primaryCollege, collegesList } = resolveUserColleges(created);
+  const collegeNames = collegesList.map(c => c?.name).filter(Boolean).join(', ');
 
   try {
     await UserAudit.create({
@@ -455,13 +509,13 @@ const createSubAdmin = asyncHandler(async (req, res) => {
       userName: created.name,
       empNo: resolvedEmpNo || '',
       userRole: created.role || 'Editor',
-      college: created.assignedCollege?._id || created.assignedCollege || null,
-      collegeName: created.assignedCollege?.name || '',
+      college: primaryCollege?._id || primaryCollege || null,
+      collegeName: collegeNames || primaryCollege?.name || '',
       event: 'user_management',
       action: 'User Account Created',
-      description: `Created user ${created.name} (${created.role || 'Editor'}) with college ${created.assignedCollege?.name || 'Global'}`,
+      description: `Created user ${created.name} (${created.role || 'Editor'}) with college ${collegeNames || 'Global'}`,
       status: 'success',
-      details: { name: created.name, role: created.role, empNo: resolvedEmpNo }
+      details: { name: created.name, role: created.role, empNo: resolvedEmpNo, assignedColleges: targetColleges }
     });
   } catch (err) {}
   
@@ -472,15 +526,16 @@ const createSubAdmin = asyncHandler(async (req, res) => {
     employeeName,
     role: created.role, 
     permissions: created.permissions, 
-    assignedCollege: created.assignedCollege,
-    assignedBranch: created.assignedCollege 
+    assignedCollege: primaryCollege,
+    assignedBranch: primaryCollege,
+    assignedColleges: collegesList
   });
 });
 
 // PUT /api/subadmins/:id
 const updateSubAdmin = asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const { name, empNo, password, role, permissions, assignedCollege, assignedBranch } = req.body;
+  const { name, empNo, password, role, permissions, assignedCollege, assignedBranch, assignedColleges } = req.body;
   const sub = await SubAdmin.findById(id).select('+password');
   if (!sub) {
     res.status(404);
@@ -492,11 +547,26 @@ const updateSubAdmin = asyncHandler(async (req, res) => {
   if (password) sub.password = password;
   if (permissions !== undefined) sub.permissions = permissions;
   
-  if (assignedCollege !== undefined) sub.assignedCollege = assignedCollege;
-  else if (assignedBranch !== undefined) sub.assignedCollege = assignedBranch;
+  if (assignedColleges !== undefined) {
+    const normalizedIds = normalizeAssignedCollegeIds(assignedColleges);
+    sub.assignedColleges = normalizedIds;
+    sub.assignedCollege = normalizedIds[0] || null;
+    sub.assignedBranch = normalizedIds[0] || null;
+  } else if (assignedCollege !== undefined) {
+    const normalizedIds = normalizeAssignedCollegeIds(undefined, assignedCollege, undefined);
+    sub.assignedCollege = normalizedIds[0] || null;
+    sub.assignedColleges = normalizedIds;
+  } else if (assignedBranch !== undefined) {
+    const normalizedIds = normalizeAssignedCollegeIds(undefined, undefined, assignedBranch);
+    sub.assignedCollege = normalizedIds[0] || null;
+    sub.assignedColleges = normalizedIds;
+  }
 
   const saved = await sub.save();
-  await saved.populate('assignedCollege', 'name');
+  await saved.populate([
+    { path: 'assignedCollege', select: 'name location' },
+    { path: 'assignedColleges', select: 'name location' },
+  ]);
 
   let employeeName = null;
   let resolvedEmpNo = saved.empNo || null;
@@ -508,20 +578,16 @@ const updateSubAdmin = asyncHandler(async (req, res) => {
   }
   if (empConn) {
     try {
-      const searchKey = String(saved.empNo || saved.name || '').trim();
-      const escaped = searchKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const emp = await empConn.collection('employees').findOne({
-        $or: [
-          { emp_no: searchKey },
-          { employee_name: { $regex: `^${escaped}$`, $options: 'i' } }
-        ]
-      }, { projection: { employee_name: 1, emp_no: 1 } });
+      const emp = await findHrmsEmployeeByKey(empConn, saved.empNo || saved.name);
       if (emp) {
-        employeeName = emp.employee_name;
-        if (!resolvedEmpNo) resolvedEmpNo = emp.emp_no;
+        employeeName = emp.employeeName;
+        if (!resolvedEmpNo && emp.empNo) resolvedEmpNo = emp.empNo;
       }
     } catch (err) {}
   }
+
+  const { primaryCollege, collegesList } = resolveUserColleges(saved);
+  const collegeNames = collegesList.map(c => c?.name).filter(Boolean).join(', ');
 
   try {
     await UserAudit.create({
@@ -529,13 +595,13 @@ const updateSubAdmin = asyncHandler(async (req, res) => {
       userName: saved.name,
       empNo: resolvedEmpNo || '',
       userRole: saved.role || 'Editor',
-      college: saved.assignedCollege?._id || saved.assignedCollege || null,
-      collegeName: saved.assignedCollege?.name || '',
+      college: primaryCollege?._id || primaryCollege || null,
+      collegeName: collegeNames || primaryCollege?.name || '',
       event: 'user_management',
       action: 'User Access / Role Updated',
       description: `Updated access features for user ${saved.name} (Role: ${saved.role})`,
       status: 'success',
-      details: { name: saved.name, role: saved.role, empNo: resolvedEmpNo }
+      details: { name: saved.name, role: saved.role, empNo: resolvedEmpNo, assignedColleges: collegesList.map(c => c?._id || c) }
     });
   } catch (err) {}
 
@@ -546,8 +612,9 @@ const updateSubAdmin = asyncHandler(async (req, res) => {
     employeeName,
     role: saved.role, 
     permissions: saved.permissions, 
-    assignedCollege: saved.assignedCollege,
-    assignedBranch: saved.assignedCollege
+    assignedCollege: primaryCollege,
+    assignedBranch: primaryCollege,
+    assignedColleges: collegesList
   });
 });
 
@@ -595,7 +662,11 @@ const loginSubAdmin = asyncHandler(async (req, res) => {
       { empNo: { $regex: `^${escapedName}$`, $options: 'i' } },
       { name: { $regex: `^${escapedName}$`, $options: 'i' } }
     ]
-  }).select('+password').populate('assignedCollege', 'name');
+  })
+    .select('+password')
+    .populate('assignedCollege', 'name')
+    .populate('assignedBranch', 'name')
+    .populate('assignedColleges', 'name');
 
   if (sub) {
     const ok = await sub.comparePassword(password);
@@ -612,20 +683,15 @@ const loginSubAdmin = asyncHandler(async (req, res) => {
         empNo = null;
       } else if (conn) {
         try {
-          const searchKey = String(sub.empNo || sub.name || '').trim();
-          const escaped = searchKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const emp = await conn.collection('employees').findOne({
-            $or: [
-              { emp_no: searchKey },
-              { employee_name: { $regex: `^${escaped}$`, $options: 'i' } }
-            ]
-          }, { projection: { employee_name: 1, emp_no: 1 } });
+          const emp = await findHrmsEmployeeByKey(conn, sub.empNo || sub.name);
           if (emp) {
-            employeeName = emp.employee_name;
-            if (!empNo) empNo = emp.emp_no;
+            employeeName = emp.employeeName;
+            if (!empNo && emp.empNo) empNo = emp.empNo;
           }
         } catch (err) {}
       }
+
+      const { primaryCollege, collegesList } = resolveUserColleges(sub);
 
       // Record successful login audit in UserAudit
       try {
@@ -634,8 +700,8 @@ const loginSubAdmin = asyncHandler(async (req, res) => {
           userName: employeeName || sub.name,
           empNo: empNo || sub.empNo || '',
           userRole: sub.role || 'Editor',
-          college: sub.assignedCollege?._id || sub.assignedCollege || null,
-          collegeName: sub.assignedCollege?.name || '',
+          college: primaryCollege?._id || primaryCollege || null,
+          collegeName: collegesList.map(c => c?.name).filter(Boolean).join(', ') || primaryCollege?.name || '',
           event: 'login',
           action: 'User Logged In',
           description: `${employeeName || sub.name} (${sub.role || 'Editor'}) logged in to Stationary Management`,
@@ -659,8 +725,9 @@ const loginSubAdmin = asyncHandler(async (req, res) => {
         employee_name: employeeName,
         role: sub.role, 
         permissions: sub.permissions || [], 
-        assignedCollege: sub.assignedCollege,
-        assignedBranch: sub.assignedCollege
+        assignedCollege: primaryCollege,
+        assignedBranch: primaryCollege,
+        assignedColleges: collegesList
       });
     }
   }
@@ -723,7 +790,9 @@ const loginSubAdmin = asyncHandler(async (req, res) => {
 
           const existingSub = await SubAdmin.findOne({ $or: searchConditions })
             .select('+password')
-            .populate('assignedCollege', 'name');
+            .populate('assignedCollege', 'name')
+            .populate('assignedBranch', 'name')
+            .populate('assignedColleges', 'name');
 
           if (existingSub) {
             try {
@@ -770,6 +839,7 @@ const loginSubAdmin = asyncHandler(async (req, res) => {
             });
           } catch (auditErr) {}
 
+          const { primaryCollege: existingPrimaryCollege, collegesList: existingCollegesList } = resolveUserColleges(existingSub);
           return res.json({
             _id: existingSub ? existingSub._id : emp._id,
             name: existingSub ? existingSub.name : (emp.employee_name || emp.emp_no || trimmedName),
@@ -779,8 +849,9 @@ const loginSubAdmin = asyncHandler(async (req, res) => {
             employee_name: emp.employee_name || null,
             role: existingSub ? existingSub.role : 'Editor',
             permissions: existingSub ? (existingSub.permissions || []) : [],
-            assignedCollege: existingSub ? existingSub.assignedCollege : null,
-            assignedBranch: existingSub ? existingSub.assignedCollege : null,
+            assignedCollege: existingPrimaryCollege,
+            assignedBranch: existingPrimaryCollege,
+            assignedColleges: existingCollegesList,
             email: emp.email
           });
         }

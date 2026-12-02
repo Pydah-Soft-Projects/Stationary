@@ -8,8 +8,8 @@ const normalizeEmployeeRow = (emp) => {
     
     return {
         id: emp._id,
-        empNo: emp.emp_no || 'N/A',
-        name: emp.employee_name || 'Unknown',
+        empNo: emp.emp_no || emp.empNo || dynamic.emp_no || 'N/A',
+        name: emp.employee_name || emp.name || emp.full_name || emp.emp_name || dynamic.employee_name || dynamic.name || 'Unknown',
         phoneNumber: emp.phone_number || 'N/A',
         // Preference: lookup result -> dynamicFields -> top level -> N/A
         division: (emp.div_info && emp.div_info.name) || dynamic.division_name || emp.division_name || 'N/A',
@@ -48,11 +48,47 @@ const getEmployees = asyncHandler(async (req, res) => {
 
     const matchQuery = {};
 
-    if (search) {
-        matchQuery.$or = [
-            { employee_name: { $regex: search, $options: 'i' } },
-            { emp_no: { $regex: search, $options: 'i' } }
+    if (search && String(search).trim()) {
+        const trimmedSearch = String(search).trim();
+        const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const escapedFull = escapeRegex(trimmedSearch);
+        const tokens = trimmedSearch.split(/\s+/).filter(Boolean);
+
+        const orConditions = [
+            { employee_name: { $regex: escapedFull, $options: 'i' } },
+            { name: { $regex: escapedFull, $options: 'i' } },
+            { full_name: { $regex: escapedFull, $options: 'i' } },
+            { emp_name: { $regex: escapedFull, $options: 'i' } },
+            { 'dynamicFields.employee_name': { $regex: escapedFull, $options: 'i' } },
+            { 'dynamicFields.name': { $regex: escapedFull, $options: 'i' } },
+            { emp_no: { $regex: escapedFull, $options: 'i' } },
+            { empNo: { $regex: escapedFull, $options: 'i' } },
+            { email: { $regex: escapedFull, $options: 'i' } },
         ];
+
+        if (/^\d+$/.test(trimmedSearch)) {
+            orConditions.push({ emp_no: Number(trimmedSearch) });
+        }
+
+        // Support multi-word name searches (e.g. "First Last" matching "First Middle Last")
+        if (tokens.length > 1) {
+            const nameTokenConditions = tokens.map((token) => {
+                const escapedToken = escapeRegex(token);
+                return {
+                    $or: [
+                        { employee_name: { $regex: escapedToken, $options: 'i' } },
+                        { name: { $regex: escapedToken, $options: 'i' } },
+                        { full_name: { $regex: escapedToken, $options: 'i' } },
+                        { emp_name: { $regex: escapedToken, $options: 'i' } },
+                        { 'dynamicFields.employee_name': { $regex: escapedToken, $options: 'i' } },
+                        { 'dynamicFields.name': { $regex: escapedToken, $options: 'i' } },
+                    ],
+                };
+            });
+            orConditions.push({ $and: nameTokenConditions });
+        }
+
+        matchQuery.$or = orConditions;
     }
 
     // Build aggregation pipeline using _id suffixed fields as per schema provided

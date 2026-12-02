@@ -33,12 +33,19 @@ const subAdminSchema = new mongoose.Schema(
       // e.g., ['dashboard:full', 'student-management:view', 'manage-stock:full', 'transactions:view']
       // Legacy format (without access level) is treated as 'full' for backward compatibility
     },
-    // Assigned College (New)
+    // Assigned College (Primary / Legacy single-college support)
     assignedCollege: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'College',
       default: null,
     },
+    // Assigned Colleges (Supports assigning two or more colleges)
+    assignedColleges: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'College',
+      },
+    ],
     // Legacy support for assignedBranch (Old)
     assignedBranch: {
       type: mongoose.Schema.Types.ObjectId,

@@ -256,7 +256,16 @@ const ssoLogin = async (req, res) => {
       }
     }
 
-    await subAdmin.populate('assignedCollege', 'name');
+    await subAdmin.populate([
+      { path: 'assignedCollege', select: 'name' },
+      { path: 'assignedBranch', select: 'name' },
+      { path: 'assignedColleges', select: 'name' },
+    ]);
+
+    const resolvedColleges = Array.isArray(subAdmin.assignedColleges) && subAdmin.assignedColleges.length > 0
+      ? subAdmin.assignedColleges
+      : (subAdmin.assignedCollege ? [subAdmin.assignedCollege] : (subAdmin.assignedBranch ? [subAdmin.assignedBranch] : []));
+    const primaryCollege = resolvedColleges[0] || subAdmin.assignedCollege || subAdmin.assignedBranch || null;
 
     // 3. Generate Stationary Application JWT token
     const localToken = generateJwtToken({
@@ -265,7 +274,8 @@ const ssoLogin = async (req, res) => {
       empNo: subAdmin.empNo,
       role: subAdmin.role,
       permissions: subAdmin.permissions,
-      assignedCollege: subAdmin.assignedCollege
+      assignedCollege: primaryCollege,
+      assignedColleges: resolvedColleges
     });
 
     // Record login event in UserAudit
@@ -275,8 +285,8 @@ const ssoLogin = async (req, res) => {
         userName: subAdmin.name,
         empNo: subAdmin.empNo || ssoUser.empNo || '',
         userRole: subAdmin.role || 'Editor',
-        college: subAdmin.assignedCollege?._id || subAdmin.assignedCollege || null,
-        collegeName: subAdmin.assignedCollege?.name || '',
+        college: primaryCollege?._id || primaryCollege || null,
+        collegeName: resolvedColleges.map(c => c?.name).filter(Boolean).join(', ') || primaryCollege?.name || '',
         event: 'login',
         action: 'SSO Login via Pydah CRM',
         description: `${subAdmin.name} (${subAdmin.role || 'Editor'}) logged in via Unified SSO Gateway`,
@@ -302,8 +312,9 @@ const ssoLogin = async (req, res) => {
         empNo: subAdmin.empNo,
         role: subAdmin.role,
         permissions: subAdmin.permissions || [],
-        assignedCollege: subAdmin.assignedCollege,
-        assignedBranch: subAdmin.assignedCollege || subAdmin.assignedBranch
+        assignedCollege: primaryCollege,
+        assignedBranch: primaryCollege,
+        assignedColleges: resolvedColleges
       }
     });
 
