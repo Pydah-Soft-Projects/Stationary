@@ -248,6 +248,33 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
     };
   }, [serverGroups, products, formData.group]);
 
+  const GROUP_BADGE_COLORS = [
+    'bg-teal-50 text-teal-700 border-teal-200',
+    'bg-blue-50 text-blue-700 border-blue-200',
+    'bg-purple-50 text-purple-700 border-purple-200',
+    'bg-amber-50 text-amber-700 border-amber-200',
+    'bg-rose-50 text-rose-700 border-rose-200',
+    'bg-emerald-50 text-emerald-700 border-emerald-200',
+    'bg-indigo-50 text-indigo-700 border-indigo-200',
+    'bg-orange-50 text-orange-700 border-orange-200',
+    'bg-cyan-50 text-cyan-700 border-cyan-200',
+    'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200',
+  ];
+
+  const getGroupBadgeClasses = (groupName) => {
+    const normalized = (groupName || '').trim().toLowerCase();
+    if (!normalized) return 'bg-gray-50 text-gray-600 border-gray-200';
+    const idx = existingGroups.findIndex(g => g.toLowerCase() === normalized);
+    if (idx !== -1) {
+      return GROUP_BADGE_COLORS[idx % GROUP_BADGE_COLORS.length];
+    }
+    let hash = 0;
+    for (let i = 0; i < normalized.length; i++) {
+      hash = (hash * 31 + normalized.charCodeAt(i)) >>> 0;
+    }
+    return GROUP_BADGE_COLORS[hash % GROUP_BADGE_COLORS.length];
+  };
+
   const filteredProducts = useMemo(() => {
     return (products || []).filter(p => {
       // Course filter
@@ -1631,7 +1658,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-gray-500">Group</span>
                     {product.group ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200 font-medium truncate max-w-[140px]">
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium truncate max-w-[140px] ${getGroupBadgeClasses(product.group)}`}>
                         <Tag size={11} />
                         {product.group}
                       </span>
@@ -1762,7 +1789,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
                       </td>
                       <td className="px-6 py-4">
                         {product.group ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-teal-50 text-teal-700 border border-teal-200 text-xs font-medium whitespace-nowrap">
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium whitespace-nowrap ${getGroupBadgeClasses(product.group)}`}>
                             <Tag size={12} />
                             {product.group}
                           </span>
@@ -1906,7 +1933,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
                       renderGroupSelector()
                     ) : (
                       selectedProduct.group ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 text-sm font-medium">
+                        <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-medium ${getGroupBadgeClasses(selectedProduct.group)}`}>
                           <Tag size={14} />
                           {selectedProduct.group}
                         </span>
@@ -3679,7 +3706,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
                           ) : (
                             <>
                               <div className="flex items-center gap-2.5 min-w-0">
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-teal-50 text-teal-700 border border-teal-200 text-xs font-semibold truncate">
+                                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-semibold truncate ${getGroupBadgeClasses(grp.name)}`}>
                                   <Tag size={12} />
                                   {grp.name}
                                 </span>

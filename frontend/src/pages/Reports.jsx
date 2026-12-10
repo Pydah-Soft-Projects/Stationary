@@ -4231,6 +4231,9 @@ const Reports = ({ currentUser }) => {
                                       <th className="px-4 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider bg-gray-100 border-r border-gray-200">
                                         Total
                                       </th>
+                                      <th className="px-4 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider bg-gray-100 border-r border-gray-200 min-w-[120px]">
+                                        Total Amount
+                                      </th>
                                       <th className="px-4 py-3 text-right text-xs font-semibold text-teal-800 uppercase tracking-wider bg-teal-50 min-w-[140px]">
                                         Group Overall Sale
                                       </th>
@@ -4262,6 +4265,7 @@ const Reports = ({ currentUser }) => {
                                           )
                                         )}
                                       </td>
+                                      <td className="px-4 py-3 bg-green-100 border-r border-green-200"></td>
                                       <td className="px-4 py-3 bg-green-100"></td>
                                     </tr>
                                     {/* College Transfers row (amount per day in table) */}
@@ -4287,6 +4291,7 @@ const Reports = ({ currentUser }) => {
                                           )
                                         )}
                                       </td>
+                                      <td className="px-4 py-2 bg-amber-100 border-r border-amber-200"></td>
                                       <td className="px-4 py-2 bg-amber-100"></td>
                                     </tr>
                                     {/* Item Rows */}
@@ -4404,6 +4409,13 @@ const Reports = ({ currentUser }) => {
                                                 );
                                               })()}
                                             </td>
+                                            <td className="px-4 py-3 whitespace-nowrap text-right font-bold text-gray-900 bg-gray-100 border-r border-gray-200">
+                                              {(() => {
+                                                const displayRowTotal = dailyPaymentFilter === 'cash' ? rowCashTotal : (dailyPaymentFilter === 'online' ? rowOnlineTotal : rowTotal);
+                                                const rowAmt = displayRowTotal * (currentPrice || 0);
+                                                return rowAmt > 0 ? formatCurrency(rowAmt) : '-';
+                                              })()}
+                                            </td>
                                             {groupMeta && (
                                               <td
                                                 rowSpan={groupMeta.rowSpan}
@@ -4469,6 +4481,22 @@ const Reports = ({ currentUser }) => {
                                               )}
                                             </div>
                                           );
+                                        })()}
+                                      </td>
+                                      <td className="px-4 py-3 whitespace-nowrap text-right text-gray-900 bg-blue-100 border-r border-blue-200">
+                                        {(() => {
+                                          const grandAmount = dailyBreakdownReport.items.reduce((sum, itemName) => {
+                                            const sAll = dailyBreakdownReport.itemDailySales.get(itemName) || new Map();
+                                            const sCash = dailyBreakdownReport.itemDailySalesCash?.get(itemName) || new Map();
+                                            const sOnline = dailyBreakdownReport.itemDailySalesOnline?.get(itemName) || new Map();
+                                            const qty = dailyPaymentFilter === 'cash'
+                                              ? Array.from(sCash.values()).reduce((s, q) => s + q, 0)
+                                              : dailyPaymentFilter === 'online'
+                                                ? Array.from(sOnline.values()).reduce((s, q) => s + q, 0)
+                                                : Array.from(sAll.values()).reduce((s, q) => s + q, 0);
+                                            return sum + qty * (getProductPrice(itemName) || 0);
+                                          }, 0);
+                                          return grandAmount > 0 ? formatCurrency(grandAmount) : '-';
                                         })()}
                                       </td>
                                       <td className="px-4 py-3 whitespace-nowrap text-right text-gray-900 bg-blue-100">
