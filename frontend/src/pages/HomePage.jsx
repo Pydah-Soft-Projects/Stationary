@@ -45,34 +45,33 @@ const HomePage = () => {
 
   return (
     <div className="relative min-h-screen w-full flex flex-col items-center justify-center overflow-hidden">
-      {/* Background Image Placeholder */}
+      {/* Background Image */}
       <div 
         className="absolute inset-0 z-0"
         style={{
-          backgroundImage: `url('/Stationary-landing-background.jpg')`,
+          backgroundImage: `url('/Stationary-landing-background.webp')`,
           backgroundSize: 'cover',
           backgroundPosition: 'center',
-          filter: 'brightness(0.9)'
         }}
       />
       
-      {/* Overlay for better text readability */}
-      <div className="absolute inset-0 bg-black/40 z-10" />
+      {/* Subtle overlay for text readability */}
+      <div className="absolute inset-0 bg-black/25 z-10" />
 
       {/* Content */}
-      <div className="relative z-20 text-center px-4  max-w-5xl">
-        <h1 className="inline-block text-4xl md:text-6xl font-bold text-white mb-8 px-10 py-4 bg-white/10 backdrop-blur-md border border-white/20 rounded-full tracking-tight shadow-2xl shadow-black/20">
+      <div className="relative z-20 text-center px-4 max-w-5xl">
+        <h1 className="inline-block text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold text-white mb-6 px-8 md:px-12 py-3.5 md:py-4 bg-white/10 backdrop-blur-sm border border-white/35 rounded-full tracking-wide shadow-2xl shadow-black/25">
           CAMPO STATIONARY PORTAL
         </h1>
         
-        <p className="text-xl md:text-2xl text-blue-100 mb-12 font-medium max-w-3xl mx-auto leading-relaxed">
+        <p className="text-lg md:text-2xl text-white/95 mb-10 font-medium max-w-3xl mx-auto leading-relaxed drop-shadow-md">
           {branding.subheader || fallbackSubheader}
         </p>
 
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
           <Link
             to="/login"
-            className="inline-flex items-center justify-center gap-3 px-8 py-4 bg-blue-600 text-white rounded-xl text-lg font-semibold hover:bg-blue-500 transition-all duration-300 shadow-xl shadow-blue-900/40 hover:-translate-y-1"
+            className="inline-flex items-center justify-center gap-3 px-8 py-3.5 bg-[#1f7a4c] text-white rounded-xl text-base md:text-lg font-semibold hover:bg-[#19663f] transition-all duration-300 shadow-xl shadow-black/30 hover:-translate-y-1"
           >
             Access Portal
             <ArrowRight className="w-5 h-5" />
@@ -81,8 +80,8 @@ const HomePage = () => {
       </div>
 
       {/* Footer Branding */}
-      <div className="absolute bottom-8 left-0 right-0 z-20 text-center">
-        <p className="text-white/60 text-sm font-medium tracking-widest uppercase">
+      <div className="absolute bottom-6 left-0 right-0 z-20 text-center">
+        <p className="text-white/75 text-xs md:text-sm font-medium tracking-[0.2em] uppercase drop-shadow">
           Powered by CAMPO
         </p>
       </div>
