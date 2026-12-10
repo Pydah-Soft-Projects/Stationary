@@ -167,7 +167,7 @@ const Login = ({ onLogin, onSSOLogin }) => {
         <div 
           className="absolute inset-0 z-0 opacity-40"
           style={{
-            backgroundImage: `url('/Stationary-landing-background.jpg')`,
+            backgroundImage: `url('/Stationary-landing-background.webp')`,
             backgroundSize: 'cover',
             backgroundPosition: 'center',
           }}
@@ -205,7 +205,7 @@ const Login = ({ onLogin, onSSOLogin }) => {
       <div 
         className="absolute inset-0 z-0"
         style={{
-          backgroundImage: `url('/Stationary-landing-background.jpg')`,
+          backgroundImage: `url('/Stationary-landing-background.webp')`,
           backgroundSize: 'cover',
           backgroundPosition: 'center',
           filter: 'brightness(0.9)'
