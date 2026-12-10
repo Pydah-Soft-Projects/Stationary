@@ -744,10 +744,10 @@ const StudentDue = ({ currentUser }) => {
       const paidStudents = totalEnrolled - totalPendingStudents;
       const branchStats = reportStats.branchStats || {};
 
-      // Group Data: Course -> Branch -> Year -> Students
+      // Group Data: Course -> Branch -> Year -> Unpaid Students only
       const groupedData = {};
 
-      filteredForReport.forEach(record => {
+      unpaidRecords.forEach(record => {
         const course = record.student.course ? record.student.course.toUpperCase() : 'UNKNOWN COURSE';
         const branch = record.student.branch ? record.student.branch.toUpperCase() : 'COMMON / NO BRANCH';
         const year = record.student.year ? `Year ${record.student.year}` : 'Unknown Year';
@@ -823,7 +823,10 @@ const StudentDue = ({ currentUser }) => {
         pdf.setFontSize(11);
         pdf.setTextColor(100, 100, 100);
         pdf.setFont(undefined, 'normal');
-        pdf.text('No students found for the selected filters.', 105, yPos + 10, { align: 'center' });
+        const emptyMessage = totalEnrolled > 0
+          ? 'All students have paid. No unpaid students for the selected filters.'
+          : 'No students found for the selected filters.';
+        pdf.text(emptyMessage, 105, yPos + 10, { align: 'center' });
       }
 
       sortedCourses.forEach((course, courseIndex) => {
