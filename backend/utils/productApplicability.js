@@ -125,7 +125,12 @@ const productAppliesToStudent = (product, student) => {
   const productSemesters = Array.isArray(product.semesters) ? product.semesters : [];
   const studentSemester = Number(student.semester);
   if (productSemesters.length > 0) {
-    if (!studentSemester || !productSemesters.includes(studentSemester)) return false;
+    // Product.semesters only stores within-year semesters (1 or 2), while SQL students may store cumulative semesters (3, 4, ...)
+    const perYearSemester = studentSemester > 2 ? ((studentSemester - 1) % 2) + 1 : studentSemester;
+    const matchesSemester =
+      Boolean(studentSemester) &&
+      (productSemesters.includes(studentSemester) || productSemesters.includes(perYearSemester));
+    if (!matchesSemester) return false;
   }
 
   return true;

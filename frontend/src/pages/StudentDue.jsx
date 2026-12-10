@@ -16,6 +16,38 @@ const normalizeValue = (value) => {
 
 const getItemKey = (name = '') => String(name).toLowerCase().replace(/\s+/g, '_');
 
+const parseYearNumber = (value) => {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim().toUpperCase();
+  if (!raw || raw === 'ALL') return null;
+  if (raw === 'I') return 1;
+  if (raw === 'II') return 2;
+  if (raw === 'III') return 3;
+  if (raw === 'IV') return 4;
+  const match = raw.match(/\d+/);
+  if (!match) return null;
+  const parsed = Number(match[0]);
+  return Number.isNaN(parsed) ? null : parsed;
+};
+
+// Preserve selected year/semester when switching branch if still valid for the chosen branch
+const buildBranchUpdate = (courses, prevFilters, nextBranch) => {
+  const selectedCourseObj = courses.find(
+    c => String(c.id) === String(prevFilters.course) || (c.displayName || c.name) === prevFilters.course
+  );
+  const nextBranchObj = nextBranch && selectedCourseObj?.branches?.find(b => b.name === nextBranch);
+  const validYears = nextBranchObj?.years || selectedCourseObj?.years;
+  const validSemesters = nextBranchObj?.semesters || selectedCourseObj?.semesters;
+  const keepYear = !prevFilters.year || !Array.isArray(validYears) || validYears.map(String).includes(String(prevFilters.year));
+  const keepSemester = !prevFilters.semester || !Array.isArray(validSemesters) || validSemesters.map(String).includes(String(prevFilters.semester));
+  return {
+    ...prevFilters,
+    branch: nextBranch,
+    year: keepYear ? prevFilters.year : '',
+    semester: keepSemester ? prevFilters.semester : '',
+  };
+};
+
 const getProductYears = (product) => {
   if (!product) return [];
   const fromArray = Array.isArray(product.years) ? product.years : [];
@@ -116,7 +148,9 @@ const StudentDue = ({ currentUser }) => {
 
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportFilters, setReportFilters] = useState({
+    course: '',
     branch: '',
+    year: '',
     semester: '',
     kit: '',
     selectedKits: [], // Array for multiple kit selection
@@ -508,7 +542,10 @@ const StudentDue = ({ currentUser }) => {
         if (selectedBranch && p._normalizedBranches.length > 0 && !p._normalizedBranches.includes(selectedBranch)) return false;
 
         // Semester filter
-        if (selectedSemester !== null && !Number.isNaN(selectedSemester) && selectedSemester > 0 && p._semesters.length > 0 && !p._semesters.includes(selectedSemester)) return false;
+        if (selectedSemester !== null && !Number.isNaN(selectedSemester) && selectedSemester > 0 && p._semesters.length > 0) {
+          const perYearSemester = selectedSemester > 2 ? ((selectedSemester - 1) % 2) + 1 : selectedSemester;
+          if (!p._semesters.includes(selectedSemester) && !p._semesters.includes(perYearSemester)) return false;
+        }
 
         return true;
       })
@@ -530,7 +567,10 @@ const StudentDue = ({ currentUser }) => {
         if (selectedCourse && p._normalizedCourse && p._normalizedCourse !== selectedCourse) return false;
         if (!Number.isNaN(selectedYear) && selectedYear > 0 && p._years.length > 0 && !p._years.includes(selectedYear)) return false;
         if (selectedBranch && p._normalizedBranches.length > 0 && !p._normalizedBranches.includes(selectedBranch)) return false;
-        if (selectedSemester !== null && !Number.isNaN(selectedSemester) && selectedSemester > 0 && p._semesters.length > 0 && !p._semesters.includes(selectedSemester)) return false;
+        if (selectedSemester !== null && !Number.isNaN(selectedSemester) && selectedSemester > 0 && p._semesters.length > 0) {
+          const perYearSemester = selectedSemester > 2 ? ((selectedSemester - 1) % 2) + 1 : selectedSemester;
+          if (!p._semesters.includes(selectedSemester) && !p._semesters.includes(perYearSemester)) return false;
+        }
 
         return true;
       })
@@ -662,6 +702,7 @@ const StudentDue = ({ currentUser }) => {
       const query = new URLSearchParams({
         page: 1,
         limit: 1000000, // Fetch effectively all
+                                                                            showAll: 'true',
         search: reportFilters.course ? '' : dueFilters.search,
         course: reportFilters.course,
         branch: reportFilters.branch,
@@ -681,15 +722,26 @@ const StudentDue = ({ currentUser }) => {
       if (!response.ok) throw new Error('Failed to fetch report data');
 
       const data = await response.json();
-      const filteredForReport = data.students || [];
+      const rawStudents = data.students || [];
+      const selectedReportYearNum = parseYearNumber(reportFilters.year);
+      const selectedReportSemNum = parseYearNumber(reportFilters.semester);
+      const filteredForReport = rawStudents.filter(record => {
+        if (selectedReportYearNum !== null && parseYearNumber(record.student?.year) !== selectedReportYearNum) {
+          return false;
+        }
+        if (selectedReportSemNum !== null && parseYearNumber(record.student?.semester) !== selectedReportSemNum) {
+          return false;
+        }
+        return true;
+      });
 
-      // Calculate global stats
+      // Calculate global stats from all matching students (both Paid and Unpaid)
       const reportStats = data.stats || {};
-      const totalPendingAmount = reportStats.totalPendingAmount || filteredForReport.reduce((sum, record) => sum + (record.totalDue || 0), 0);
-      const totalPendingStudents = filteredForReport.length;
-
-      const totalEnrolled = reportStats.totalEnrolled || totalPendingStudents;
-      const paidStudents = reportStats.paidStudents || 0;
+      const unpaidRecords = filteredForReport.filter(record => (record.pendingItems?.length || 0) > 0);
+      const totalPendingAmount = unpaidRecords.reduce((sum, record) => sum + (record.totalDue || 0), 0);
+      const totalPendingStudents = unpaidRecords.length;
+      const totalEnrolled = filteredForReport.length;
+      const paidStudents = totalEnrolled - totalPendingStudents;
       const branchStats = reportStats.branchStats || {};
 
       // Group Data: Course -> Branch -> Year -> Students
@@ -766,6 +818,13 @@ const StudentDue = ({ currentUser }) => {
 
       // Iterate and Render
       const sortedCourses = Object.keys(groupedData).sort();
+
+      if (sortedCourses.length === 0) {
+        pdf.setFontSize(11);
+        pdf.setTextColor(100, 100, 100);
+        pdf.setFont(undefined, 'normal');
+        pdf.text('No students found for the selected filters.', 105, yPos + 10, { align: 'center' });
+      }
 
       sortedCourses.forEach((course, courseIndex) => {
         const branches = groupedData[course];
@@ -1080,7 +1139,7 @@ const StudentDue = ({ currentUser }) => {
 
             <select
               value={dueFilters.branch}
-              onChange={(e) => setDueFilters({ ...dueFilters, branch: e.target.value, year: '', semester: '' })}
+              onChange={(e) => setDueFilters(buildBranchUpdate(courses, dueFilters, e.target.value))}
               className="px-2 py-1.5 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white shadow-sm w-full lg:w-auto disabled:opacity-50"
               disabled={!dueFilters.course && branchOptions.length === 0}
             >
@@ -1518,7 +1577,7 @@ const StudentDue = ({ currentUser }) => {
                   <label className="block text-sm font-medium text-gray-700 mb-2">Branch</label>
                   <select
                     value={reportFilters.branch}
-                    onChange={(e) => setReportFilters({ ...reportFilters, branch: e.target.value, year: '', semester: '' })}
+                    onChange={(e) => setReportFilters(buildBranchUpdate(courses, reportFilters, e.target.value))}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
                     disabled={!reportFilters.course && reportBranchOptions.length === 0}
                   >

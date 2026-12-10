@@ -7,6 +7,24 @@ const { productAppliesToStudent } = require('../utils/productApplicability');
 
 const DEFAULT_STUDENT_TABLE = 'students';
 
+const parseAcademicUnitNumber = (val) => {
+    if (val === null || val === undefined) return null;
+    const raw = String(val).trim().toUpperCase();
+    if (!raw || raw === 'ALL') return null;
+    if (raw === 'I') return 1;
+    if (raw === 'II') return 2;
+    if (raw === 'III') return 3;
+    if (raw === 'IV') return 4;
+    if (raw === 'V') return 5;
+    if (raw === 'VI') return 6;
+    if (raw === 'VII') return 7;
+    if (raw === 'VIII') return 8;
+    const match = raw.match(/\d+/);
+    if (!match) return null;
+    const parsed = parseInt(match[0], 10);
+    return Number.isNaN(parsed) ? null : parsed;
+};
+
 /**
  * Get Student Dues Report
  * Fetches students from MySQL based on filters, then calculates dues based on MongoDB Products and Transactions.
@@ -127,8 +145,11 @@ const getStudentDues = asyncHandler(async (req, res) => {
         conditions.push(`(branch IN (${placeholders}) OR branch LIKE ? OR ? LIKE CONCAT('%', branch, '%'))`);
         params.push(...branchOptions, `%${bLower}%`, bLower);
     }
+    const targetYearNum = parseAcademicUnitNumber(year);
+    const targetSemesterNum = parseAcademicUnitNumber(semester);
+
     if (year && year !== 'all') {
-        const yStr = String(year).trim();
+        const yStr = targetYearNum !== null ? String(targetYearNum) : String(year).trim();
         let yearOptions = [yStr];
         
         if (yStr === '1') yearOptions.push('I');
@@ -141,7 +162,7 @@ const getStudentDues = asyncHandler(async (req, res) => {
         params.push(...yearOptions);
     }
     if (semester && semester !== 'all') {
-        const sStr = String(semester).trim();
+        const sStr = targetSemesterNum !== null ? String(targetSemesterNum) : String(semester).trim();
         let semOptions = [sStr];
         
         if (sStr === '1') semOptions.push('I');
@@ -173,11 +194,37 @@ const getStudentDues = asyncHandler(async (req, res) => {
     const sqlParams = [...params];
 
     // 2. Prepare Product Query (Mongo)
-    const productQuery = {};
+    const productOr = [];
     const courseForProduct = targetCourseName || course;
-    if (courseForProduct) {
-        productQuery.forCourse = { $in: [courseForProduct, courseForProduct.toLowerCase().trim(), courseForProduct.toUpperCase().trim()] };
+    const normalizedCourseForProduct = String(courseForProduct || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+
+    if (normalizedCourseForProduct) {
+        const escapedChars = normalizedCourseForProduct
+            .split('')
+            .map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        const courseRegex = new RegExp(`^[^a-z0-9]*${escapedChars.join('[^a-z0-9]*')}[^a-z0-9]*$`, 'i');
+        productOr.push({ forCourse: courseRegex });
+    } else if (courseForProduct) {
+        productOr.push({
+            forCourse: { $in: [courseForProduct, courseForProduct.toLowerCase().trim(), courseForProduct.toUpperCase().trim()] }
+        });
     }
+
+    if (targetCourseId && !Number.isNaN(Number(targetCourseId))) {
+        productOr.push({ forCourseId: Number(targetCourseId) });
+    }
+
+    const validSelectedKitIds = selectedKitIds
+        .map(id => String(id).trim())
+        .filter(id => /^[0-9a-fA-F]{24}$/.test(id));
+    if (validSelectedKitIds.length > 0) {
+        productOr.push({ _id: { $in: validSelectedKitIds } });
+    }
+
+    const productQuery = productOr.length > 0 ? { $or: productOr } : {};
 
     try {
         // Execute SQL and Product Fetch in Parallel
@@ -185,7 +232,7 @@ const getStudentDues = asyncHandler(async (req, res) => {
         const [sqlResult, allProducts] = await Promise.all([
             pool.query(sql, sqlParams),
             Product.find(productQuery)
-                .select('_id name price isSet setItems forCourse branch years year semesters applicabilityMode applicableStudents')
+                .select('_id name price isSet setItems forCourse forCourseId branch branchIds years year semesters applicabilityMode applicableStudents')
                 .lean()
         ]);
         console.log(`[Dues] FetchData took ${Date.now() - fetchStart}ms`);
@@ -199,6 +246,14 @@ const getStudentDues = asyncHandler(async (req, res) => {
             delete student._sourceRow;
             return student;
         }) : [];
+
+        // Enforce strict selected year / semester after row normalization so students from other years are excluded
+        if (targetYearNum !== null) {
+            allStudents = allStudents.filter(student => parseAcademicUnitNumber(student.year) === targetYearNum);
+        }
+        if (targetSemesterNum !== null) {
+            allStudents = allStudents.filter(student => parseAcademicUnitNumber(student.semester) === targetSemesterNum);
+        }
 
         // Student status filter logic
         const hasStatusParam = Boolean(req.query.studentStatus || req.query.studentStatuses);
@@ -253,7 +308,7 @@ const getStudentDues = asyncHandler(async (req, res) => {
                 { 'student.studentId': { $in: distinctIds } }
             ]
         })
-            .select('isPaid student.sqlId student.studentId items.name items.productId items.isSet items.status items.setComponents') 
+            .select('isPaid student.sqlId student.studentId student.year student.semester items.name items.productId items.isSet items.status items.setComponents') 
             .lean();
         console.log(`[Dues] FetchTransactions took ${Date.now() - txnStart}ms`);
 
@@ -265,18 +320,27 @@ const getStudentDues = asyncHandler(async (req, res) => {
             }
         });
 
-        // Build Transaction Map: StudentID -> Set<ItemKey>
+        // Build Transaction Map:
+        // - studentItemsMap: StudentID -> Set<ItemKey>
+        // - studentIndividualItems: StudentID -> Array<{ key, year }> for non-kit items only (used by Implicit Kit Satisfaction)
         const studentItemsMap = {};
+        const studentIndividualItems = {};
         const addItem = (sid, itemName) => {
             if (!studentItemsMap[sid]) studentItemsMap[sid] = new Set();
-            const key = itemName.toLowerCase().replace(/\s+/g, '_');
-            studentItemsMap[sid].add(key);
+            const key = String(itemName || '').toLowerCase().trim().replace(/\s+/g, '_');
+            if (key) studentItemsMap[sid].add(key);
+        };
+        const addIndividualItem = (sid, key, txnYear) => {
+            if (!key) return;
+            if (!studentIndividualItems[sid]) studentIndividualItems[sid] = [];
+            studentIndividualItems[sid].push({ key, year: txnYear });
         };
 
         transactions.forEach(txn => {
             const sqlId = txn.student?.sqlId ? String(txn.student.sqlId).trim() : null;
             const admNo = txn.student?.studentId ? String(txn.student.studentId).trim() : null;
             const studentKeys = [sqlId, admNo].filter(Boolean);
+            const txnYear = parseAcademicUnitNumber(txn.student?.year);
 
             if (studentKeys.length === 0) return;
 
@@ -290,9 +354,14 @@ const getStudentDues = asyncHandler(async (req, res) => {
 
                     studentKeys.forEach(sid => {
                         addItem(sid, item.name);
-                        if (item.productId) addItem(sid, `id:${item.productId}`);
+                        if (item.productId) {
+                            addItem(sid, `id:${item.productId}`);
+                            if (!item.isSet) {
+                                addIndividualItem(sid, `id:${item.productId}`, txnYear);
+                            }
+                        }
 
-                        // If it's a kit, also mark taken components as received
+                        // If it's a kit, also mark taken components as received (for standalone item checks only, not other kits)
                         if (item.isSet && item.setComponents) {
                             item.setComponents.forEach(comp => {
                                 if (comp.taken && comp.productId) addItem(sid, `id:${comp.productId}`);
@@ -313,6 +382,10 @@ const getStudentDues = asyncHandler(async (req, res) => {
                 ...(studentItemsMap[sid1] || []),
                 ...(studentItemsMap[sid2] || [])
             ]);
+            const studentIndividualList = [
+                ...(studentIndividualItems[sid1] || []),
+                ...(studentIndividualItems[sid2] || [])
+            ];
 
             // Filter Applicable Products for *this* student
             const applicableProducts = allProducts.filter((product) =>
@@ -324,18 +397,30 @@ const getStudentDues = asyncHandler(async (req, res) => {
             let pendingCost = 0;
 
             applicableProducts.forEach(prod => {
-                const receivedByName = studentReceivedItems.has(prod._key);
+                const prodKey = prod.name ? prod.name.toLowerCase().trim().replace(/\s+/g, '_') : '';
+                const receivedByName = prodKey ? studentReceivedItems.has(prodKey) : false;
                 const receivedById = prod._id && studentReceivedItems.has(`id:${prod._id}`);
                 
                 let isReceived = receivedByName || receivedById;
 
-                // NEW: Implicit Kit Satisfaction Check
-                // If a student received all components of a kit individually, mark the kit as satisfied.
+                // Implicit Kit Satisfaction Check:
+                // Only treat a kit as satisfied if all its components were received as individual (non-kit) items
+                // in the student's current study year (never from another kit or an earlier study year).
                 if (!isReceived && prod.isSet) {
                     const componentIds = kitMap.get(String(prod._id)) || [];
                     if (componentIds.length > 0) {
-                        const allComponentsReceived = componentIds.every(compId => 
-                            studentReceivedItems.has(`id:${compId}`)
+                        const studentYearNum = parseAcademicUnitNumber(student.year);
+                        const matchingCompKeys = new Set(
+                            studentIndividualList
+                                .filter(entry =>
+                                    entry.year === null ||
+                                    studentYearNum === null ||
+                                    entry.year === studentYearNum
+                                )
+                                .map(entry => entry.key)
+                        );
+                        const allComponentsReceived = componentIds.every(compId =>
+                            matchingCompKeys.has(`id:${compId}`)
                         );
                         if (allComponentsReceived) {
                             isReceived = true;
@@ -354,7 +439,7 @@ const getStudentDues = asyncHandler(async (req, res) => {
                         name: prod.name,
                         price: prod.price,
                         type: prod.isSet ? 'Kit' : 'Item',
-                        _key: prod._key
+                        _key: prodKey
                     });
                     pendingCost += (Number(prod.price) || 0);
                 }
@@ -394,13 +479,14 @@ const getStudentDues = asyncHandler(async (req, res) => {
         console.log(`[Dues] TotalDuration: ${Date.now() - startTime}ms`);
 
         // 5. Calculate Stats (Global and Branch-wise)
-        const totalStudentsWithDues = dueReports.length;
+        const unpaidReports = dueReports.filter(r => r.itemsCount > 0);
+        const totalStudentsWithDues = unpaidReports.length;
         const totalEnrolled = allStudents.length;
         const paidStudents = totalEnrolled - totalStudentsWithDues;
 
-        const totalPendingAmount = dueReports.reduce((sum, r) => sum + r.totalDue, 0);
-        const totalPendingItems = dueReports.reduce((sum, r) => sum + r.itemsCount, 0);
-        const impactedCourses = new Set(dueReports.map(r => r.course)).size;
+        const totalPendingAmount = unpaidReports.reduce((sum, r) => sum + r.totalDue, 0);
+        const totalPendingItems = unpaidReports.reduce((sum, r) => sum + r.itemsCount, 0);
+        const impactedCourses = new Set(unpaidReports.map(r => r.student?.course)).size;
 
         // NEW: Calculate Branch-wise Stats
         const branchStatsMap = {};
@@ -411,7 +497,7 @@ const getStudentDues = asyncHandler(async (req, res) => {
             branchStatsMap[b].total++;
         });
 
-        dueReports.forEach(r => {
+        unpaidReports.forEach(r => {
             const b = (r.student.branch || 'Common / No Branch').toUpperCase();
             if (branchStatsMap[b]) {
                 branchStatsMap[b].unpaid++;
