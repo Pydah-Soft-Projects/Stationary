@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Package, Plus, Building2, Archive, List, Lock, Filter, ChevronDown, Check } from 'lucide-react';
+import { Package, Plus, Building2, Archive, List, Lock, Filter, ChevronDown, Check, Tag } from 'lucide-react';
 import AddProduct from './stock/AddProduct';
 import AddStock from './stock/AddStock';
 import VendorManagement from './stock/VendorManagement';
@@ -187,12 +187,20 @@ const ManageStock = ({ itemCategories, addItemCategory, setItemCategories, curre
   };
 
   const [externalAddTrigger, setExternalAddTrigger] = useState(0);
+  const [externalGroupTrigger, setExternalGroupTrigger] = useState(0);
 
   const handleAddProductClick = () => {
     if (activeTab !== 'products') {
       handleTabChange('products');
     }
     setExternalAddTrigger(prev => prev + 1);
+  };
+
+  const handleAddGroupClick = () => {
+    if (activeTab !== 'products') {
+      handleTabChange('products');
+    }
+    setExternalGroupTrigger(prev => prev + 1);
   };
 
   // Update active tab if current tab becomes unavailable
@@ -247,6 +255,17 @@ const ManageStock = ({ itemCategories, addItemCategory, setItemCategories, curre
                     <span>Add Product</span>
                   </button>
                 )}
+
+                {/* Add Group Button */}
+                {canAccessProducts && (
+                  <button
+                    onClick={handleAddGroupClick}
+                    className="flex items-center gap-2 px-4 py-2 bg-teal-600 text-white rounded-xl hover:bg-teal-700 transition-all shadow-md hover:shadow-lg text-sm font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <Tag size={16} />
+                    <span>Add Group</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -288,6 +307,7 @@ const ManageStock = ({ itemCategories, addItemCategory, setItemCategories, curre
                 currentUser={currentUser}
                 viewContext={viewContext} // Pass the context
                 externalAddTrigger={externalAddTrigger}
+                externalGroupTrigger={externalGroupTrigger}
               />
             )}
             {activeTab === 'stock' && canAccessStock && (

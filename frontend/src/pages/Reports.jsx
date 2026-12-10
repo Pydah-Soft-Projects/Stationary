@@ -1418,6 +1418,15 @@ const Reports = ({ currentUser }) => {
     return product ? (product.price || 0) : 0;
   }, [products]);
 
+  // Get product group for an item name
+  const getProductGroup = useCallback((itemName) => {
+    if (!itemName || !products.length) return '';
+    const product = products.find(p =>
+      p.name && p.name.toLowerCase().trim() === itemName.toLowerCase().trim()
+    );
+    return product?.group ? product.group.trim() : '';
+  }, [products]);
+
   // Calculate daily breakdown with items as rows and days as columns for selected month or date range
   const dailyBreakdownReport = useMemo(() => {
     if (!selectedMonthForDaily && !dailyStartDate && !dailyEndDate) return null;
@@ -1525,9 +1534,17 @@ const Reports = ({ currentUser }) => {
       }
     });
 
-    // Convert to sorted arrays
+    // Convert to sorted arrays (sort items by Group first, ungrouped last, then by Item Name)
     const sortedDays = Array.from(allDays).sort((a, b) => a.localeCompare(b));
-    const sortedItems = Array.from(allItems).sort();
+    const sortedItems = Array.from(allItems).sort((a, b) => {
+      const gA = (getProductGroup(a) || '').trim();
+      const gB = (getProductGroup(b) || '').trim();
+      if (!gA && gB) return 1;
+      if (gA && !gB) return -1;
+      const gCmp = gA.localeCompare(gB, undefined, { sensitivity: 'base' });
+      if (gCmp !== 0) return gCmp;
+      return a.localeCompare(b, undefined, { sensitivity: 'base' });
+    });
 
     // Format day names
     const dayNames = sortedDays.map(dayKey => {
@@ -1600,7 +1617,7 @@ const Reports = ({ currentUser }) => {
       ),
       dateRangeText,
     };
-  }, [selectedMonthForDaily, monthlyStats, dailyPaymentFilter, dailyStartDate, dailyEndDate]);
+  }, [selectedMonthForDaily, monthlyStats, dailyPaymentFilter, dailyStartDate, dailyEndDate, getProductGroup]);
 
   const warehouseName = selectedCollegeData?.name || '';
 
@@ -1643,6 +1660,7 @@ const Reports = ({ currentUser }) => {
         report: dailyBreakdownReport,
         formatCurrency,
         getProductPrice,
+        getProductGroup,
         warehouseName,
         paymentFilter: dailyPaymentFilter,
         withCounts, // Pass the user's choice
@@ -4191,8 +4209,14 @@ const Reports = ({ currentUser }) => {
                                       <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider border-r border-gray-200">
                                         S.No
                                       </th>
-                                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider border-r border-gray-200 min-w-[300px]">
+                                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider border-r border-gray-200 min-w-[240px]">
                                         Item Name
+                                      </th>
+                                      <th className="px-4 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider border-r border-gray-200">
+                                        Price
+                                      </th>
+                                      <th className="px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider border-r border-gray-200 min-w-[140px]">
+                                        Group
                                       </th>
                                       {dailyBreakdownReport.days.map((day, idx) => (
                                         <th
@@ -4204,15 +4228,18 @@ const Reports = ({ currentUser }) => {
                                           {day.name}
                                         </th>
                                       ))}
-                                      <th className="px-4 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider bg-gray-100">
+                                      <th className="px-4 py-3 text-right text-xs font-semibold text-gray-700 uppercase tracking-wider bg-gray-100 border-r border-gray-200">
                                         Total
+                                      </th>
+                                      <th className="px-4 py-3 text-right text-xs font-semibold text-teal-800 uppercase tracking-wider bg-teal-50 min-w-[140px]">
+                                        Group Overall Sale
                                       </th>
                                     </tr>
                                   </thead>
                                   <tbody className="bg-white divide-y divide-gray-200">
                                     {/* Daily Revenue/Income Summary Row */}
                                     <tr className="bg-gradient-to-r from-green-50 to-emerald-50 font-bold border-b-2 border-green-300">
-                                      <td colSpan={2} className="px-4 py-3 text-gray-900 border-r border-gray-300">
+                                      <td colSpan={4} className="px-4 py-3 text-gray-900 border-r border-gray-300">
                                         DAILY INCOME
                                       </td>
                                       {dailyBreakdownReport.days.map((day, dayIdx) => {
@@ -4227,7 +4254,7 @@ const Reports = ({ currentUser }) => {
                                           </td>
                                         );
                                       })}
-                                      <td className="px-4 py-3 whitespace-nowrap text-right text-green-800 font-bold bg-green-100">
+                                      <td className="px-4 py-3 whitespace-nowrap text-right text-green-800 font-bold bg-green-100 border-r border-green-200">
                                         {formatCurrency(
                                           Array.from(dailyBreakdownReport.dailyRevenue.values()).reduce(
                                             (sum, revenue) => sum + revenue,
@@ -4235,11 +4262,12 @@ const Reports = ({ currentUser }) => {
                                           )
                                         )}
                                       </td>
+                                      <td className="px-4 py-3 bg-green-100"></td>
                                     </tr>
                                     {/* College Transfers row (amount per day in table) */}
                                     <tr className="bg-amber-50/80 font-medium border-b border-amber-200">
                                       <td className="px-4 py-2 text-gray-600 border-r border-gray-200"></td>
-                                      <td className="px-4 py-2 text-amber-800 border-r border-gray-200">College Transfers</td>
+                                      <td colSpan={3} className="px-4 py-2 text-amber-800 border-r border-gray-200">College Transfers</td>
                                       {dailyBreakdownReport.days.map((day, dayIdx) => {
                                         const transferRev = dailyBreakdownReport.dailyTransferRevenue?.get(day.key) || 0;
                                         return (
@@ -4251,7 +4279,7 @@ const Reports = ({ currentUser }) => {
                                           </td>
                                         );
                                       })}
-                                      <td className="px-4 py-2 whitespace-nowrap text-right text-amber-800 font-medium bg-amber-100">
+                                      <td className="px-4 py-2 whitespace-nowrap text-right text-amber-800 font-medium bg-amber-100 border-r border-amber-200">
                                         {formatCurrency(
                                           Array.from(dailyBreakdownReport.dailyTransferRevenue?.values() || []).reduce(
                                             (sum, rev) => sum + rev,
@@ -4259,87 +4287,138 @@ const Reports = ({ currentUser }) => {
                                           )
                                         )}
                                       </td>
+                                      <td className="px-4 py-2 bg-amber-100"></td>
                                     </tr>
                                     {/* Item Rows */}
-                                    {dailyBreakdownReport.items.map((itemName, itemIndex) => {
-                                      const itemSales = dailyBreakdownReport.itemDailySales.get(itemName) || new Map();
-                                      const itemSalesCash = dailyBreakdownReport.itemDailySalesCash?.get(itemName) || new Map();
-                                      const itemSalesOnline = dailyBreakdownReport.itemDailySalesOnline?.get(itemName) || new Map();
-                                      const currentPrice = getProductPrice(itemName);
-                                      const rowTotal = Array.from(itemSales.values()).reduce((sum, qty) => sum + qty, 0);
-                                      const rowCashTotal = Array.from(itemSalesCash.values()).reduce((sum, qty) => sum + qty, 0);
-                                      const rowOnlineTotal = Array.from(itemSalesOnline.values()).reduce((sum, qty) => sum + qty, 0);
-                                      const isEven = itemIndex % 2 === 0;
+                                    {(() => {
+                                      // Pre-compute group span & totals for merged Group Total cell
+                                      const groupMetaByIdx = new Map();
+                                      let runStart = 0;
+                                      const itemsList = dailyBreakdownReport.items;
+                                      const getGrpKey = (name) => (getProductGroup(name) || '').trim().toLowerCase();
+                                      const getRowDisplayQty = (name) => {
+                                        const sAll = dailyBreakdownReport.itemDailySales.get(name) || new Map();
+                                        const sCash = dailyBreakdownReport.itemDailySalesCash?.get(name) || new Map();
+                                        const sOnline = dailyBreakdownReport.itemDailySalesOnline?.get(name) || new Map();
+                                        const tAll = Array.from(sAll.values()).reduce((s, q) => s + q, 0);
+                                        const tCash = Array.from(sCash.values()).reduce((s, q) => s + q, 0);
+                                        const tOnline = Array.from(sOnline.values()).reduce((s, q) => s + q, 0);
+                                        return dailyPaymentFilter === 'cash' ? tCash : (dailyPaymentFilter === 'online' ? tOnline : tAll);
+                                      };
 
-                                      return (
-                                        <tr
-                                          key={itemIndex}
-                                          className={`hover:bg-blue-50 transition-colors ${isEven ? 'bg-white' : 'bg-gray-50/50'}`}
-                                        >
-                                          <td className="px-4 py-3 whitespace-nowrap text-gray-600 font-medium border-r border-gray-200">
-                                            {itemIndex + 1}
-                                          </td>
-                                          <td className="px-4 py-3 text-gray-900 font-medium border-r border-gray-200">
-                                            {itemName}
-                                            {currentPrice > 0 && (
-                                              <span className="text-gray-600 font-normal ml-2">
-                                                ({formatCurrency(currentPrice)})
-                                              </span>
-                                            )}
-                                          </td>
-                                          {dailyBreakdownReport.days.map((day, dayIdx) => {
-                                            const qty = itemSales.get(day.key) || 0;
-                                            const cashQty = itemSalesCash.get(day.key) || 0;
-                                            const onlineQty = itemSalesOnline.get(day.key) || 0;
-                                            
-                                            const displayQty = dailyPaymentFilter === 'cash' ? cashQty : (dailyPaymentFilter === 'online' ? onlineQty : qty);
-                                            
-                                            return (
-                                              <td
-                                                key={day.key}
-                                                className={`px-3 py-3 whitespace-nowrap text-right font-medium ${displayQty > 0 ? 'text-gray-900' : 'text-gray-400'
-                                                  } ${dayIdx < dailyBreakdownReport.days.length - 1 ? 'border-r border-gray-200' : ''}`}
-                                              >
-                                                {displayQty > 0 ? (
+                                      while (runStart < itemsList.length) {
+                                        const key = getGrpKey(itemsList[runStart]);
+                                        let runEnd = runStart;
+                                        let sumQty = 0;
+                                        let sumAmount = 0;
+                                        while (runEnd < itemsList.length && getGrpKey(itemsList[runEnd]) === key) {
+                                          const q = getRowDisplayQty(itemsList[runEnd]);
+                                          const p = getProductPrice(itemsList[runEnd]);
+                                          sumQty += q;
+                                          sumAmount += q * (p || 0);
+                                          runEnd += 1;
+                                        }
+                                        groupMetaByIdx.set(runStart, { rowSpan: runEnd - runStart, sumQty, sumAmount });
+                                        runStart = runEnd;
+                                      }
+
+                                      return itemsList.map((itemName, itemIndex) => {
+                                        const itemSales = dailyBreakdownReport.itemDailySales.get(itemName) || new Map();
+                                        const itemSalesCash = dailyBreakdownReport.itemDailySalesCash?.get(itemName) || new Map();
+                                        const itemSalesOnline = dailyBreakdownReport.itemDailySalesOnline?.get(itemName) || new Map();
+                                        const currentPrice = getProductPrice(itemName);
+                                        const currentGroup = getProductGroup(itemName);
+                                        const rowTotal = Array.from(itemSales.values()).reduce((sum, qty) => sum + qty, 0);
+                                        const rowCashTotal = Array.from(itemSalesCash.values()).reduce((sum, qty) => sum + qty, 0);
+                                        const rowOnlineTotal = Array.from(itemSalesOnline.values()).reduce((sum, qty) => sum + qty, 0);
+                                        const isEven = itemIndex % 2 === 0;
+                                        const groupMeta = groupMetaByIdx.get(itemIndex);
+
+                                        return (
+                                          <tr
+                                            key={itemIndex}
+                                            className={`hover:bg-blue-50 transition-colors ${isEven ? 'bg-white' : 'bg-gray-50/50'}`}
+                                          >
+                                            <td className="px-4 py-3 whitespace-nowrap text-gray-600 font-medium border-r border-gray-200">
+                                              {itemIndex + 1}
+                                            </td>
+                                            <td className="px-4 py-3 text-gray-900 font-medium border-r border-gray-200">
+                                              {itemName}
+                                            </td>
+                                            <td className="px-4 py-3 whitespace-nowrap text-right text-gray-700 border-r border-gray-200">
+                                              {currentPrice > 0 ? formatCurrency(currentPrice) : '-'}
+                                            </td>
+                                            <td className="px-4 py-3 whitespace-nowrap border-r border-gray-200">
+                                              {currentGroup ? (
+                                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-teal-50 text-teal-700 border border-teal-200">
+                                                  {currentGroup}
+                                                </span>
+                                              ) : (
+                                                <span className="text-xs text-gray-400">Ungrouped</span>
+                                              )}
+                                            </td>
+                                            {dailyBreakdownReport.days.map((day, dayIdx) => {
+                                              const qty = itemSales.get(day.key) || 0;
+                                              const cashQty = itemSalesCash.get(day.key) || 0;
+                                              const onlineQty = itemSalesOnline.get(day.key) || 0;
+
+                                              const displayQty = dailyPaymentFilter === 'cash' ? cashQty : (dailyPaymentFilter === 'online' ? onlineQty : qty);
+
+                                              return (
+                                                <td
+                                                  key={day.key}
+                                                  className={`px-3 py-3 whitespace-nowrap text-right font-medium ${displayQty > 0 ? 'text-gray-900' : 'text-gray-400'
+                                                    } ${dayIdx < dailyBreakdownReport.days.length - 1 ? 'border-r border-gray-200' : ''}`}
+                                                >
+                                                  {displayQty > 0 ? (
+                                                    <div>
+                                                      <div>{displayQty}</div>
+                                                      {dailyPaymentFilter === 'all' && (cashQty > 0 || onlineQty > 0) && (
+                                                        <div className="text-[10px] text-gray-500 font-normal mt-0.5">
+                                                          {cashQty > 0 && <span>C:{cashQty}</span>}
+                                                          {cashQty > 0 && onlineQty > 0 && <span> | </span>}
+                                                          {onlineQty > 0 && <span>O:{onlineQty}</span>}
+                                                        </div>
+                                                      )}
+                                                    </div>
+                                                  ) : (
+                                                    '-'
+                                                  )}
+                                                </td>
+                                              );
+                                            })}
+                                            <td className="px-4 py-3 whitespace-nowrap text-right font-bold text-gray-900 bg-gray-100 border-r border-gray-200">
+                                              {(() => {
+                                                const displayRowTotal = dailyPaymentFilter === 'cash' ? rowCashTotal : (dailyPaymentFilter === 'online' ? rowOnlineTotal : rowTotal);
+                                                return (
                                                   <div>
-                                                    <div>{displayQty}</div>
-                                                    {dailyPaymentFilter === 'all' && (cashQty > 0 || onlineQty > 0) && (
+                                                    <div>{displayRowTotal > 0 ? displayRowTotal : '-'}</div>
+                                                    {dailyPaymentFilter === 'all' && rowTotal > 0 && (rowCashTotal > 0 || rowOnlineTotal > 0) && (
                                                       <div className="text-[10px] text-gray-500 font-normal mt-0.5">
-                                                        {cashQty > 0 && <span>C:{cashQty}</span>}
-                                                        {cashQty > 0 && onlineQty > 0 && <span> | </span>}
-                                                        {onlineQty > 0 && <span>O:{onlineQty}</span>}
+                                                        {rowCashTotal > 0 && <span>C:{rowCashTotal}</span>}
+                                                        {rowCashTotal > 0 && rowOnlineTotal > 0 && <span> | </span>}
+                                                        {rowOnlineTotal > 0 && <span>O:{rowOnlineTotal}</span>}
                                                       </div>
                                                     )}
                                                   </div>
-                                                ) : (
-                                                  '-'
-                                                )}
+                                                );
+                                              })()}
+                                            </td>
+                                            {groupMeta && (
+                                              <td
+                                                rowSpan={groupMeta.rowSpan}
+                                                className="px-4 py-3 whitespace-nowrap text-right align-middle font-bold text-teal-800 bg-teal-50/70 border-l border-teal-200"
+                                              >
+                                                {groupMeta.sumAmount > 0 ? formatCurrency(groupMeta.sumAmount) : '-'}
                                               </td>
-                                            );
-                                          })}
-                                          <td className="px-4 py-3 whitespace-nowrap text-right font-bold text-gray-900 bg-gray-100">
-                                            {(() => {
-                                              const displayRowTotal = dailyPaymentFilter === 'cash' ? rowCashTotal : (dailyPaymentFilter === 'online' ? rowOnlineTotal : rowTotal);
-                                              return (
-                                                <div>
-                                                  <div>{displayRowTotal > 0 ? displayRowTotal : '-'}</div>
-                                                  {dailyPaymentFilter === 'all' && rowTotal > 0 && (rowCashTotal > 0 || rowOnlineTotal > 0) && (
-                                                    <div className="text-[10px] text-gray-500 font-normal mt-0.5">
-                                                      {rowCashTotal > 0 && <span>C:{rowCashTotal}</span>}
-                                                      {rowCashTotal > 0 && rowOnlineTotal > 0 && <span> | </span>}
-                                                      {rowOnlineTotal > 0 && <span>O:{rowOnlineTotal}</span>}
-                                                    </div>
-                                                  )}
-                                                </div>
-                                              );
-                                            })()}
-                                          </td>
-                                        </tr>
-                                      );
-                                    })}
+                                            )}
+                                          </tr>
+                                        );
+                                      });
+                                    })()}
                                     {/* Total Row */}
                                     <tr className="bg-gray-100 font-bold">
-                                      <td colSpan={2} className="px-4 py-3 text-gray-900 border-r border-gray-300">
+                                      <td colSpan={4} className="px-4 py-3 text-gray-900 border-r border-gray-300">
                                         GRAND TOTAL
                                       </td>
                                       {dailyBreakdownReport.days.map((day, dayIdx) => {
@@ -4370,7 +4449,7 @@ const Reports = ({ currentUser }) => {
                                           </td>
                                         );
                                       })}
-                                      <td className="px-4 py-3 whitespace-nowrap text-right text-gray-900 bg-blue-100">
+                                      <td className="px-4 py-3 whitespace-nowrap text-right text-gray-900 bg-blue-100 border-r border-blue-200">
                                         {(() => {
                                           const totalsArray = Array.from(dailyBreakdownReport.dailyTotals.values());
                                           const grandTotal = totalsArray.reduce((sum, total) => sum + total, 0);
@@ -4390,6 +4469,22 @@ const Reports = ({ currentUser }) => {
                                               )}
                                             </div>
                                           );
+                                        })()}
+                                      </td>
+                                      <td className="px-4 py-3 whitespace-nowrap text-right text-gray-900 bg-blue-100">
+                                        {(() => {
+                                          const grandAmount = dailyBreakdownReport.items.reduce((sum, itemName) => {
+                                            const sAll = dailyBreakdownReport.itemDailySales.get(itemName) || new Map();
+                                            const sCash = dailyBreakdownReport.itemDailySalesCash?.get(itemName) || new Map();
+                                            const sOnline = dailyBreakdownReport.itemDailySalesOnline?.get(itemName) || new Map();
+                                            const qty = dailyPaymentFilter === 'cash'
+                                              ? Array.from(sCash.values()).reduce((s, q) => s + q, 0)
+                                              : dailyPaymentFilter === 'online'
+                                                ? Array.from(sOnline.values()).reduce((s, q) => s + q, 0)
+                                                : Array.from(sAll.values()).reduce((s, q) => s + q, 0);
+                                            return sum + qty * (getProductPrice(itemName) || 0);
+                                          }, 0);
+                                          return grandAmount > 0 ? formatCurrency(grandAmount) : '-';
                                         })()}
                                       </td>
                                     </tr>

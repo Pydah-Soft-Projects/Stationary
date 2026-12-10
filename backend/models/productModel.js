@@ -25,6 +25,13 @@ const productSchema = new mongoose.Schema(
       required: [true, 'Please specify a category'],
       enum: ['Notebooks', 'Pens', 'Art Supplies', 'Electronics', 'Other'],
     },
+    // Optional product group tag for grouping & monthly reporting (e.g., Uniforms, Lab Manuals, Notebooks)
+    group: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
     // Which course this product belongs to (e.g., b.tech, diploma, degree). If blank, it's global
     forCourse: {
       type: String,

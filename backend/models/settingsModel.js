@@ -24,6 +24,11 @@ const settingsSchema = new mongoose.Schema(
       default: 'Stationery Management System',
       trim: true,
     },
+    // Master list of product groups for tagging & monthly reporting
+    productGroups: {
+      type: [String],
+      default: [],
+    },
   },
   { timestamps: true }
 );

@@ -239,6 +239,7 @@ export const exportDailyBreakdownReportExcel = async ({
   report,
   formatCurrency,
   getProductPrice,
+  getProductGroup = () => '',
   warehouseName = '',
   paymentFilter = 'all',
   withCounts = true, // Default to true for backward compatibility
@@ -257,16 +258,35 @@ export const exportDailyBreakdownReportExcel = async ({
     monthName,
     dateRangeText,
   } = report;
-  const totalCols = 2 + days.length + 1;
+
+  // Sort items by Group first (ungrouped last), then by Item Name
+  const sortedByGroupItems = [...items].sort((a, b) => {
+    const gA = (getProductGroup(a) || '').trim();
+    const gB = (getProductGroup(b) || '').trim();
+    if (!gA && gB) return 1;
+    if (gA && !gB) return -1;
+    const gCmp = gA.localeCompare(gB, undefined, { sensitivity: 'base' });
+    if (gCmp !== 0) return gCmp;
+    return a.localeCompare(b, undefined, { sensitivity: 'base' });
+  });
+
+  // Columns: S.No (1), Item Name (2), Rate (3), Group (4), Days (5..4+days.length), TOTAL (5+days.length), GROUP TOTAL (6+days.length)
+  const totalCols = 4 + days.length + 2;
+  const totalColIdx = totalCols - 1;
+  const groupTotalColIdx = totalCols;
+
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Daily Breakdown');
 
   sheet.getColumn(1).width = 8;
-  sheet.getColumn(2).width = 42;
+  sheet.getColumn(2).width = 34;
+  sheet.getColumn(3).width = 14;
+  sheet.getColumn(4).width = 22;
   days.forEach((_, index) => {
-    sheet.getColumn(3 + index).width = 12;
+    sheet.getColumn(5 + index).width = 12;
   });
-  sheet.getColumn(totalCols).width = 16;
+  sheet.getColumn(totalColIdx).width = 16;
+  sheet.getColumn(groupTotalColIdx).width = 20;
 
   let rowNum = 1;
 
@@ -290,85 +310,170 @@ export const exportDailyBreakdownReportExcel = async ({
   rowNum += 2;
 
   const headerRow = sheet.getRow(rowNum);
-  headerRow.values = ['S.No', 'Item Name', ...days.map((d) => d.name.toUpperCase()), 'TOTAL'];
+  headerRow.values = ['S.No', 'Item Name', 'Price', 'Group', ...days.map((d) => d.name.toUpperCase()), 'TOTAL', 'GROUP OVERALL SALE'];
   styleHeaderRow(headerRow, totalCols);
+  headerRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+  headerRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
+  headerRow.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
+  headerRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'left' };
+  headerRow.getCell(groupTotalColIdx).alignment = { vertical: 'middle', horizontal: 'center' };
   const headerRowNum = rowNum;
   rowNum += 1;
 
   const incomeRow = sheet.getRow(rowNum);
-  sheet.mergeCells(rowNum, 1, rowNum, 2);
+  sheet.mergeCells(rowNum, 1, rowNum, 4);
   incomeRow.getCell(1).value = 'DAILY INCOME';
   styleSummaryLabelCell(incomeRow.getCell(1), COLORS.incomeFill, COLORS.incomeFont);
   days.forEach((day, index) => {
     const dayRevenue = dailyRevenue.get(day.key) || 0;
-    const cell = incomeRow.getCell(3 + index);
+    const cell = incomeRow.getCell(5 + index);
     cell.value = dayRevenue > 0 ? formatCurrency(dayRevenue) : '-';
     styleCurrencyCell(cell, COLORS.incomeFill, COLORS.incomeFont);
   });
   const incomeTotal = Array.from(dailyRevenue.values()).reduce((sum, rev) => sum + rev, 0);
-  const incomeTotalCell = incomeRow.getCell(totalCols);
+  const incomeTotalCell = incomeRow.getCell(totalColIdx);
   incomeTotalCell.value = formatCurrency(incomeTotal);
   styleCurrencyCell(incomeTotalCell, COLORS.incomeTotalFill, COLORS.incomeFont);
+  const incomeGroupCell = incomeRow.getCell(groupTotalColIdx);
+  incomeGroupCell.value = '';
+  styleCurrencyCell(incomeGroupCell, COLORS.incomeTotalFill, COLORS.incomeFont);
   rowNum += 1;
 
   const transferRow = sheet.getRow(rowNum);
   transferRow.getCell(1).value = '';
-  transferRow.getCell(2).value = 'College Transfers';
   styleSummaryLabelCell(transferRow.getCell(1), COLORS.transferFill, COLORS.transferFont, false);
+  sheet.mergeCells(rowNum, 2, rowNum, 4);
+  transferRow.getCell(2).value = 'College Transfers';
   styleSummaryLabelCell(transferRow.getCell(2), COLORS.transferFill, COLORS.transferFont);
   days.forEach((day, index) => {
     const transferRev = dailyTransferRevenue?.get(day.key) || 0;
-    const cell = transferRow.getCell(3 + index);
+    const cell = transferRow.getCell(5 + index);
     cell.value = transferRev > 0 ? formatCurrency(transferRev) : '-';
     styleCurrencyCell(cell, COLORS.transferFill, COLORS.transferFont, transferRev > 0);
   });
   const transferTotal = Array.from(dailyTransferRevenue?.values() || []).reduce((sum, rev) => sum + rev, 0);
-  const transferTotalCell = transferRow.getCell(totalCols);
+  const transferTotalCell = transferRow.getCell(totalColIdx);
   transferTotalCell.value = formatCurrency(transferTotal);
   styleCurrencyCell(transferTotalCell, COLORS.transferTotalFill, COLORS.transferFont);
+  const transferGroupCell = transferRow.getCell(groupTotalColIdx);
+  transferGroupCell.value = '';
+  styleCurrencyCell(transferGroupCell, COLORS.transferTotalFill, COLORS.transferFont);
   rowNum += 1;
 
-  items.forEach((itemName, itemIndex) => {
+  const groupRuns = [];
+  let currentRun = null;
+  let grandTotalAmount = 0;
+
+  sortedByGroupItems.forEach((itemName, itemIndex) => {
     const itemSales = itemDailySales.get(itemName) || new Map();
     const itemSalesCash = itemDailySalesCash?.get(itemName) || new Map();
     const itemSalesOnline = itemDailySalesOnline?.get(itemName) || new Map();
     const currentPrice = getProductPrice(itemName);
+    const rawGroup = (getProductGroup(itemName) || '').trim();
+    const groupDisplay = rawGroup || 'Ungrouped';
+    const groupKey = rawGroup.toLowerCase();
+
     const rowTotal = Array.from(itemSales.values()).reduce((sum, qty) => sum + qty, 0);
     const rowCashTotal = Array.from(itemSalesCash.values()).reduce((sum, qty) => sum + qty, 0);
     const rowOnlineTotal = Array.from(itemSalesOnline.values()).reduce((sum, qty) => sum + qty, 0);
+    const displayRowTotal = paymentFilter === 'cash' ? rowCashTotal : (paymentFilter === 'online' ? rowOnlineTotal : rowTotal);
+    const rowAmount = displayRowTotal * (currentPrice || 0);
+    grandTotalAmount += rowAmount;
+
+    if (!currentRun || currentRun.groupKey !== groupKey) {
+      currentRun = {
+        groupKey,
+        groupDisplay,
+        startRow: rowNum,
+        endRow: rowNum,
+        sumQty: 0,
+        sumAmount: 0,
+      };
+      groupRuns.push(currentRun);
+    }
+    currentRun.endRow = rowNum;
+    currentRun.sumQty += displayRowTotal;
+    currentRun.sumAmount += rowAmount;
+
     const itemRow = sheet.getRow(rowNum);
-    const itemLabel =
-      currentPrice > 0 ? `${itemName} (${formatCurrency(currentPrice)})` : itemName;
     const rowFill = itemIndex % 2 === 0 ? COLORS.evenRowFill : COLORS.oddRowFill;
 
-    itemRow.getCell(1).value = itemIndex + 1;
-    itemRow.getCell(2).value = itemLabel;
     itemRow.height = 28;
+    itemRow.getCell(1).value = itemIndex + 1;
     itemRow.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
     itemRow.getCell(1).font = { size: 11, color: { argb: COLORS.bodyFont } };
     itemRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
     applyBorder(itemRow.getCell(1));
+
+    itemRow.getCell(2).value = itemName;
     itemRow.getCell(2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
     itemRow.getCell(2).font = { size: 11, color: { argb: COLORS.bodyFont } };
     itemRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
     applyBorder(itemRow.getCell(2));
+
+    const priceCell = itemRow.getCell(3);
+    priceCell.value = currentPrice > 0 ? Number(currentPrice) : '-';
+    if (currentPrice > 0) {
+      priceCell.numFmt = '#,##0.00';
+    }
+    priceCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
+    priceCell.font = { size: 10, color: { argb: currentPrice > 0 ? COLORS.bodyFont : COLORS.mutedFont } };
+    priceCell.alignment = { vertical: 'middle', horizontal: 'right' };
+    applyBorder(priceCell);
+
+    itemRow.getCell(4).value = groupDisplay;
+    itemRow.getCell(4).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
+    itemRow.getCell(4).font = { size: 10, bold: Boolean(rawGroup), color: { argb: rawGroup ? 'FF0F766E' : COLORS.mutedFont } };
+    itemRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'left' };
+    applyBorder(itemRow.getCell(4));
 
     days.forEach((day, index) => {
       const qty = itemSales.get(day.key) || 0;
       const cashQty = itemSalesCash.get(day.key) || 0;
       const onlineQty = itemSalesOnline.get(day.key) || 0;
       const displayQty = paymentFilter === 'cash' ? cashQty : (paymentFilter === 'online' ? onlineQty : qty);
-      const cell = itemRow.getCell(3 + index);
+      const cell = itemRow.getCell(5 + index);
       styleQtyCellWithBreakdown(cell, rowFill, displayQty, paymentFilter === 'all' ? cashQty : 0, paymentFilter === 'all' ? onlineQty : 0, false, withCounts);
     });
-    const displayRowTotal = paymentFilter === 'cash' ? rowCashTotal : (paymentFilter === 'online' ? rowOnlineTotal : rowTotal);
-    const totalCell = itemRow.getCell(totalCols);
+
+    const totalCell = itemRow.getCell(totalColIdx);
     styleQtyCellWithBreakdown(totalCell, COLORS.totalColFill, displayRowTotal, paymentFilter === 'all' ? rowCashTotal : 0, paymentFilter === 'all' ? rowOnlineTotal : 0, true, withCounts);
+
+    // Apply border to groupTotal cell before merging
+    applyBorder(itemRow.getCell(groupTotalColIdx));
     rowNum += 1;
   });
 
+  // Merge and style Group Total cells for each group block
+  groupRuns.forEach((run, runIdx) => {
+    if (run.endRow > run.startRow) {
+      sheet.mergeCells(run.startRow, groupTotalColIdx, run.endRow, groupTotalColIdx);
+    }
+    const groupCell = sheet.getCell(run.startRow, groupTotalColIdx);
+    const boxFill = runIdx % 2 === 0 ? 'FFF0FDFA' : 'FFE6FFFA';
+    groupCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: boxFill } };
+    groupCell.font = {
+      bold: true,
+      size: 11,
+      color: { argb: run.sumAmount > 0 ? 'FF0F766E' : COLORS.mutedFont },
+    };
+    groupCell.alignment = { vertical: 'middle', horizontal: 'right' };
+
+    groupCell.value = run.sumAmount > 0 ? formatCurrency(run.sumAmount) : '-';
+
+    for (let r = run.startRow; r <= run.endRow; r += 1) {
+      const c = sheet.getCell(r, groupTotalColIdx);
+      c.border = {
+        top: r === run.startRow ? { style: 'thin', color: { argb: 'FF99F6E4' } } : undefined,
+        bottom: r === run.endRow ? { style: 'thin', color: { argb: 'FF99F6E4' } } : undefined,
+        left: { style: 'thin', color: { argb: 'FF99F6E4' } },
+        right: { style: 'thin', color: { argb: 'FF99F6E4' } },
+      };
+    }
+  });
+
   const grandTotalRow = sheet.getRow(rowNum);
-  sheet.mergeCells(rowNum, 1, rowNum, 2);
+  sheet.mergeCells(rowNum, 1, rowNum, 4);
   grandTotalRow.getCell(1).value = 'GRAND TOTAL';
   grandTotalRow.height = 28;
   styleSummaryLabelCell(grandTotalRow.getCell(1), COLORS.totalRowFill, COLORS.bodyFont);
@@ -377,15 +482,23 @@ export const exportDailyBreakdownReportExcel = async ({
     const dayCashTotal = dailyTotalsCash?.get(day.key) || 0;
     const dayOnlineTotal = dailyTotalsOnline?.get(day.key) || 0;
     const displayDayTotal = paymentFilter === 'cash' ? dayCashTotal : (paymentFilter === 'online' ? dayOnlineTotal : dayTotal);
-    const cell = grandTotalRow.getCell(3 + index);
+    const cell = grandTotalRow.getCell(5 + index);
     styleQtyCellWithBreakdown(cell, COLORS.totalRowFill, displayDayTotal, paymentFilter === 'all' ? dayCashTotal : 0, paymentFilter === 'all' ? dayOnlineTotal : 0, true, withCounts);
   });
   const grandTotal = Array.from(dailyTotals.values()).reduce((sum, total) => sum + total, 0);
   const grandCashTotal = Array.from(dailyTotalsCash?.values() || []).reduce((sum, total) => sum + total, 0);
   const grandOnlineTotal = Array.from(dailyTotalsOnline?.values() || []).reduce((sum, total) => sum + total, 0);
   const displayGrandTotal = paymentFilter === 'cash' ? grandCashTotal : (paymentFilter === 'online' ? grandOnlineTotal : grandTotal);
-  const grandTotalCell = grandTotalRow.getCell(totalCols);
+
+  const grandTotalCell = grandTotalRow.getCell(totalColIdx);
   styleQtyCellWithBreakdown(grandTotalCell, COLORS.grandTotalColFill, displayGrandTotal, paymentFilter === 'all' ? grandCashTotal : 0, paymentFilter === 'all' ? grandOnlineTotal : 0, true, withCounts);
+
+  const grandGroupTotalCell = grandTotalRow.getCell(groupTotalColIdx);
+  grandGroupTotalCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.grandTotalColFill } };
+  grandGroupTotalCell.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
+  grandGroupTotalCell.alignment = { vertical: 'middle', horizontal: 'right' };
+  grandGroupTotalCell.value = grandTotalAmount > 0 ? formatCurrency(grandTotalAmount) : '-';
+  applyBorder(grandGroupTotalCell);
 
   sheet.views = [{ state: 'frozen', ySplit: headerRowNum, activeCell: 'A1' }];
 

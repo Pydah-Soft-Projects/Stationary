@@ -7,7 +7,18 @@ const {
   previewProductImpact,
   updateProduct,
   deleteProduct,
+  getProductGroups,
+  createProductGroup,
+  updateProductGroup,
+  deleteProductGroup,
 } = require('../controllers/productController');
+
+// @route   GET/POST/PUT/DELETE /api/products/groups
+router.route('/groups')
+  .get(getProductGroups)
+  .post(createProductGroup)
+  .put(updateProductGroup)
+  .delete(deleteProductGroup);
 
 // @route   GET /api/products
 // @route   POST /api/products
