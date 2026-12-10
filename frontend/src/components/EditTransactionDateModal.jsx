@@ -651,17 +651,12 @@ const EditTransactionDateModal = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setPaymentMethod('split');
-                      const total = Number(transaction.totalAmount || 0);
-                      const half = Math.round(total / 2);
-                      setCashAmount(half);
-                      setOnlineAmount(total - half);
-                    }}
+                    disabled
+                    title="Split payment is currently disabled"
                     className={`flex-1 px-2 py-1.5 rounded-md text-xs font-semibold transition-all ${
                       paymentMethod === 'split'
-                        ? 'bg-[#3b6d57] text-white shadow-xs'
-                        : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
+                        ? 'bg-[#3b6d57] text-white shadow-xs opacity-60 cursor-not-allowed'
+                        : 'text-gray-400 opacity-40 cursor-not-allowed'
                     }`}
                   >
                     Split

@@ -641,8 +641,10 @@ const EmployeeReceiptModal = ({
                                                     className={`flex-1 py-1.5 rounded-lg text-[10px] font-black transition-all ${paymentMethod === 'online' ? 'bg-blue-600 text-white shadow-md' : 'text-blue-700 hover:bg-blue-50'}`}
                                                 >ONLINE</button>
                                                 <button
-                                                    onClick={() => setPaymentMethod('split')}
-                                                    className={`flex-1 py-1.5 rounded-lg text-[10px] font-black transition-all ${paymentMethod === 'split' ? 'bg-blue-600 text-white shadow-md' : 'text-blue-700 hover:bg-blue-50'}`}
+                                                    type="button"
+                                                    disabled
+                                                    title="Split payment is currently disabled"
+                                                    className="flex-1 py-1.5 rounded-lg text-[10px] font-black transition-all opacity-40 cursor-not-allowed text-gray-400"
                                                 >SPLIT</button>
                                             </div>
                                         </div>

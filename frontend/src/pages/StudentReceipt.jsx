@@ -917,11 +917,9 @@ const StudentReceiptModal = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setPaymentMethod('split')}
-                          className={`relative flex-1 px-3 py-2 rounded-md text-xs font-semibold transition-all ${paymentMethod === 'split'
-                            ? 'bg-blue-600 text-white shadow'
-                            : 'text-blue-700 hover:bg-blue-50'
-                            }`}
+                          disabled
+                          title="Split payment is currently disabled"
+                          className="relative flex-1 px-3 py-2 rounded-md text-xs font-semibold transition-all opacity-40 cursor-not-allowed text-gray-400"
                         >
                           Split
                         </button>
