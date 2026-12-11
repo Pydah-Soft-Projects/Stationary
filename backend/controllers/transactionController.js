@@ -687,7 +687,7 @@ const createTransaction = asyncHandler(async (req, res) => {
  * @access  Public
  */
 const getAllTransactions = asyncHandler(async (req, res) => {
-  const { course, branch, year, studentId, studentIds, search, transactionType, paymentMethod, isPaid, startDate, endDate, collegeId, limit } = req.query;
+  const { course, branch, year, semester, studentId, studentIds, search, transactionType, paymentMethod, isPaid, startDate, endDate, collegeId, limit } = req.query;
   
   const filter = {};
   const andConditions = [];
@@ -743,6 +743,13 @@ const getAllTransactions = asyncHandler(async (req, res) => {
       const parsedYear = Number(year);
       if (!Number.isNaN(parsedYear)) {
         filter['student.year'] = { $in: [parsedYear, String(parsedYear)] };
+      }
+    }
+
+    if (semester !== undefined && semester !== '') {
+      const parsedSem = Number(semester);
+      if (!Number.isNaN(parsedSem)) {
+        filter['student.semester'] = { $in: [parsedSem, String(parsedSem)] };
       }
     }
     

@@ -106,6 +106,8 @@ const Reports = ({ currentUser }) => {
     course: '',
     branch: '',
     year: '',
+    semester: '',
+    selectedKits: [],
     paymentMethod: '',
     isPaid: '',
     startDate: getTodayDate(),
@@ -125,6 +127,7 @@ const Reports = ({ currentUser }) => {
   const [stockEntries, setStockEntries] = useState([]);
   const [stockEntriesLoading, setStockEntriesLoading] = useState(true);
   const [products, setProducts] = useState([]);
+  const [academicKits, setAcademicKits] = useState([]);
   const [productsLoading, setProductsLoading] = useState(false);
   const [selectedMonthForDaily, setSelectedMonthForDaily] = useState(null); // For daily breakdown view
   const [dailyStartDate, setDailyStartDate] = useState('');
@@ -230,6 +233,16 @@ const Reports = ({ currentUser }) => {
   useEffect(() => {
     if (showReportModal && (reportType === 'stock' || reportType === 'day-end' || reportType === 'vendor-purchase')) {
       fetchProducts(reportFilters.stockType);
+    }
+    if (showReportModal && reportType === 'day-end' && academicKits.length === 0) {
+      fetch(apiUrl('/api/products'))
+        .then(res => (res.ok ? res.json() : []))
+        .then(data => {
+          if (Array.isArray(data)) {
+            setAcademicKits(data.filter(p => p && p.isSet));
+          }
+        })
+        .catch(err => console.warn('Failed to fetch academic kits:', err));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportFilters.stockType, reportType, showReportModal]);
@@ -771,6 +784,88 @@ const Reports = ({ currentUser }) => {
 
     return Array.from(yearSet).filter(y => !Number.isNaN(y) && y > 0).sort((a, b) => a - b);
   }, [academicCourses, transactions, reportFilters.course]);
+
+  const reportSemesterOptions = useMemo(() => {
+    const semSet = new Set([1, 2]);
+    const activeCourseFilter = reportFilters.course ? reportFilters.course.trim().toLowerCase() : '';
+
+    (academicCourses || []).forEach(c => {
+      const cName = typeof c === 'string' ? c : (c?.displayName || c?.name);
+      if (cName && typeof cName === 'string') {
+        let name = cName.trim();
+        if (/^diploma\s+in\s+/i.test(name)) name = 'DIPLOMA';
+        const lower = name.toLowerCase();
+        const isMatch = !activeCourseFilter || lower === activeCourseFilter || lower.startsWith(activeCourseFilter + ' in');
+        if (isMatch) {
+          (c.semesters || []).forEach(sem => {
+            const num = Number(sem);
+            if (!Number.isNaN(num) && num > 0) semSet.add(num);
+          });
+        }
+      }
+    });
+
+    (transactions || []).forEach(t => {
+      const s = t.student;
+      if (s) {
+        let cName = (s.course || '').trim();
+        if (/^diploma\s+in\s+/i.test(cName)) cName = 'DIPLOMA';
+        const lower = cName.toLowerCase();
+        const isMatch = !activeCourseFilter || lower === activeCourseFilter || lower.startsWith(activeCourseFilter + ' in');
+        if (isMatch && s.semester) {
+          const num = Number(s.semester);
+          if (!Number.isNaN(num) && num > 0) semSet.add(num);
+        }
+      }
+    });
+
+    return Array.from(semSet).filter(s => !Number.isNaN(s) && s > 0).sort((a, b) => a - b);
+  }, [academicCourses, transactions, reportFilters.course]);
+
+  const reportKitOptions = useMemo(() => {
+    const normAlnum = (val) => String(val || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const selectedCourseNorm = normAlnum(reportFilters.course);
+    const selectedBranchNorm = normAlnum(reportFilters.branch);
+    const selectedYearNum = reportFilters.year ? Number(reportFilters.year) : null;
+    const selectedSemNum = reportFilters.semester ? Number(reportFilters.semester) : null;
+
+    return (academicKits || [])
+      .filter(p => {
+        if (!p || !p.isSet) return false;
+
+        if (selectedCourseNorm && p.forCourse) {
+          const pCourseNorm = normAlnum(p.forCourse);
+          const courseMatch = pCourseNorm === selectedCourseNorm ||
+            (selectedCourseNorm === 'diploma' && pCourseNorm.startsWith('diploma'));
+          if (!courseMatch) return false;
+        }
+
+        if (selectedBranchNorm) {
+          const pBranches = (Array.isArray(p.branch) ? p.branch : (p.branch ? [p.branch] : []))
+            .map(normAlnum)
+            .filter(Boolean);
+          if (pBranches.length > 0 && !pBranches.includes(selectedBranchNorm)) return false;
+        }
+
+        if (selectedYearNum && !Number.isNaN(selectedYearNum)) {
+          const pYears = Array.isArray(p.years) && p.years.length > 0
+            ? p.years.map(Number).filter(n => !Number.isNaN(n) && n > 0)
+            : (Number(p.year) > 0 ? [Number(p.year)] : []);
+          if (pYears.length > 0 && !pYears.includes(selectedYearNum)) return false;
+        }
+
+        if (selectedSemNum && !Number.isNaN(selectedSemNum)) {
+          const pSems = Array.isArray(p.semesters)
+            ? p.semesters.map(Number).filter(n => !Number.isNaN(n))
+            : [];
+          const perYearSem = selectedSemNum > 2 ? ((selectedSemNum - 1) % 2) + 1 : selectedSemNum;
+          if (pSems.length > 0 && !pSems.includes(selectedSemNum) && !pSems.includes(perYearSem)) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  }, [academicKits, reportFilters.course, reportFilters.branch, reportFilters.year, reportFilters.semester]);
 
   useEffect(() => {
     fetchTransactions();
@@ -1705,6 +1800,9 @@ const Reports = ({ currentUser }) => {
       if (reportFilters.year) {
         filteredTransactions = filteredTransactions.filter(t => String(t.student?.year || '').trim() === String(reportFilters.year).trim());
       }
+      if (reportFilters.semester) {
+        filteredTransactions = filteredTransactions.filter(t => String(t.student?.semester || '').trim() === String(reportFilters.semester).trim());
+      }
     }
 
     // Revenue: exclude transfers as per user requirement for PDF reports
@@ -1791,15 +1889,25 @@ const Reports = ({ currentUser }) => {
       yPos += 5;
     }
 
-    if (!isGeneral && (reportFilters.course || reportFilters.branch || reportFilters.year)) {
+    if (!isGeneral && (reportFilters.course || reportFilters.branch || reportFilters.year || reportFilters.semester || (reportFilters.selectedKits && reportFilters.selectedKits.length > 0))) {
       pdf.setFontSize(8);
       pdf.setFont(undefined, 'normal');
       const filterParts = [];
       if (reportFilters.course) filterParts.push(`Course: ${reportFilters.course.toUpperCase()}`);
       if (reportFilters.branch) filterParts.push(`Branch: ${reportFilters.branch.toUpperCase()}`);
       if (reportFilters.year) filterParts.push(`Year: ${reportFilters.year}`);
-      pdf.text(filterParts.join(' | '), 14, yPos);
-      yPos += 4.5;
+      if (reportFilters.semester) filterParts.push(`Semester: ${reportFilters.semester}`);
+      if (reportFilters.selectedKits && reportFilters.selectedKits.length > 0) {
+        const kitNames = reportFilters.selectedKits
+          .map(id => academicKits.find(k => String(k._id) === String(id))?.name)
+          .filter(Boolean);
+        if (kitNames.length > 0) {
+          filterParts.push(`Kits: ${kitNames.join(', ')}`);
+        }
+      }
+      const wrappedFilterLines = pdf.splitTextToSize(filterParts.join(' | '), 120);
+      pdf.text(wrappedFilterLines, 14, yPos);
+      yPos += wrappedFilterLines.length * 4 + 0.5;
     }
 
     // Report Info Section
@@ -2721,6 +2829,7 @@ const Reports = ({ currentUser }) => {
         if (reportFilters.course && !isGeneral) queryParams.append('course', reportFilters.course);
         if (reportFilters.branch && !isGeneral) queryParams.append('branch', reportFilters.branch);
         if (reportFilters.year && !isGeneral) queryParams.append('year', reportFilters.year);
+        if (reportFilters.semester && !isGeneral) queryParams.append('semester', reportFilters.semester);
         if (reportFilters.paymentMethod) queryParams.append('paymentMethod', reportFilters.paymentMethod);
         if (reportFilters.isPaid !== '') queryParams.append('isPaid', reportFilters.isPaid);
         if (reportFilters.startDate) queryParams.append('startDate', reportFilters.startDate);
@@ -2809,6 +2918,42 @@ const Reports = ({ currentUser }) => {
           if (reportFilters.year) {
             reportTransactions = reportTransactions.filter(t => String(t.student?.year || '').trim() === String(reportFilters.year).trim());
           }
+          if (reportFilters.semester) {
+            reportTransactions = reportTransactions.filter(t => String(t.student?.semester || '').trim() === String(reportFilters.semester).trim());
+          }
+          if (Array.isArray(reportFilters.selectedKits) && reportFilters.selectedKits.length > 0) {
+            const selectedKitIdSet = new Set(reportFilters.selectedKits.map(String));
+            const selectedKitNameSet = new Set(
+              academicKits
+                .filter(k => selectedKitIdSet.has(String(k._id)))
+                .map(k => String(k.name || '').trim().toLowerCase())
+                .filter(Boolean)
+            );
+            reportTransactions = reportTransactions
+              .map(trans => {
+                const matchedItems = (trans.items || []).filter(item => {
+                  const itemProdId = String(item.productId?._id || item.productId || item.product?._id || item.product || '');
+                  const itemNameLower = String(item.name || '').trim().toLowerCase();
+                  return (itemProdId && selectedKitIdSet.has(itemProdId)) || (itemNameLower && selectedKitNameSet.has(itemNameLower));
+                });
+                if (matchedItems.length === 0) return null;
+                if (matchedItems.length === (trans.items || []).length) return trans;
+
+                const newTotal = matchedItems.reduce((sum, item) => sum + (Number(item.total) || 0), 0);
+                const updated = {
+                  ...trans,
+                  items: matchedItems,
+                  totalAmount: newTotal,
+                };
+                if ((trans.paymentMethod || '').toLowerCase() === 'split' && (trans.totalAmount || 0) > 0) {
+                  const ratio = newTotal / trans.totalAmount;
+                  updated.cashAmount = Math.round((trans.cashAmount || 0) * ratio * 100) / 100;
+                  updated.onlineAmount = Math.round((newTotal - updated.cashAmount) * 100) / 100;
+                }
+                return updated;
+              })
+              .filter(Boolean);
+          }
         }
 
         // Check if only day-end sales summary is selected (without PDF generation)
@@ -2826,6 +2971,8 @@ const Reports = ({ currentUser }) => {
             },
             filters: {
               course: reportFilters.course,
+              semester: reportFilters.semester,
+              selectedKits: reportFilters.selectedKits,
               paymentMethod: reportFilters.paymentMethod,
               isPaid: reportFilters.isPaid,
             }
@@ -4812,6 +4959,8 @@ const Reports = ({ currentUser }) => {
                             endDate: getTodayDate(),
                             branch: '',
                             year: '',
+                            semester: '',
+                            selectedKits: [],
                           }));
                         }}
                         className="p-6 border-2 border-gray-200 rounded-xl hover:border-purple-500 hover:bg-purple-50 transition-all text-left"
@@ -4953,20 +5102,20 @@ const Reports = ({ currentUser }) => {
                         </div>
                         {reportFilters.stockType === 'academic' && (
                           <>
-                            <div>
-                              <label className="block text-sm font-medium text-gray-700 mb-2">Course</label>
-                              <select
-                                value={reportFilters.course}
-                                onChange={(e) => setReportFilters({ ...reportFilters, course: e.target.value, branch: '', year: '' })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                              >
-                                <option value="">All Courses</option>
-                                {courseOptions.map(course => (
-                                  <option key={course} value={course}>{course.toUpperCase()}</option>
-                                ))}
-                              </select>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                              <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">Course</label>
+                                <select
+                                  value={reportFilters.course}
+                                  onChange={(e) => setReportFilters({ ...reportFilters, course: e.target.value, branch: '', year: '', semester: '', selectedKits: [] })}
+                                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                >
+                                  <option value="">All Courses</option>
+                                  {courseOptions.map(course => (
+                                    <option key={course} value={course}>{course.toUpperCase()}</option>
+                                  ))}
+                                </select>
+                              </div>
                               <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-2">Branch</label>
                                 <select
@@ -4980,6 +5129,8 @@ const Reports = ({ currentUser }) => {
                                   ))}
                                 </select>
                               </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
                               <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-2">Year</label>
                                 <select
@@ -4990,6 +5141,19 @@ const Reports = ({ currentUser }) => {
                                   <option value="">All Years</option>
                                   {reportYearOptions.map(year => (
                                     <option key={year} value={String(year)}>Year {year}</option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">Semester</label>
+                                <select
+                                  value={reportFilters.semester}
+                                  onChange={(e) => setReportFilters({ ...reportFilters, semester: e.target.value })}
+                                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                >
+                                  <option value="">All Semesters</option>
+                                  {reportSemesterOptions.map(sem => (
+                                    <option key={sem} value={String(sem)}>Semester {sem}</option>
                                   ))}
                                 </select>
                               </div>
@@ -5035,6 +5199,58 @@ const Reports = ({ currentUser }) => {
                               <option value="true">Paid</option>
                               <option value="false">Unpaid</option>
                             </select>
+                          </div>
+                        )}
+                        {reportFilters.stockType === 'academic' && (
+                          <div>
+                            <div className="flex items-center justify-between mb-2">
+                              <label className="block text-sm font-medium text-gray-700">Kits / Sets Selection</label>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setReportFilters({ ...reportFilters, selectedKits: reportKitOptions.map(k => String(k._id)) })}
+                                  className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+                                >
+                                  Select All
+                                </button>
+                                <span className="text-gray-300">|</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setReportFilters({ ...reportFilters, selectedKits: [] })}
+                                  className="text-xs text-blue-600 hover:text-blue-700 font-medium"
+                                >
+                                  Clear All
+                                </button>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 border border-gray-200 rounded-lg max-h-44 overflow-y-auto bg-gray-50">
+                              {reportKitOptions.length === 0 ? (
+                                <p className="text-sm text-gray-500 col-span-2 text-center py-3">No kits available for these filters</p>
+                              ) : (
+                                reportKitOptions.map(kit => (
+                                  <label key={kit._id} className="flex items-center gap-2 cursor-pointer text-sm text-gray-700">
+                                    <input
+                                      type="checkbox"
+                                      checked={reportFilters.selectedKits.includes(String(kit._id))}
+                                      onChange={(e) => {
+                                        const kitId = String(kit._id);
+                                        const nextSelected = e.target.checked
+                                          ? [...reportFilters.selectedKits, kitId]
+                                          : reportFilters.selectedKits.filter(id => id !== kitId);
+                                        setReportFilters({ ...reportFilters, selectedKits: nextSelected });
+                                      }}
+                                      className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 shrink-0"
+                                    />
+                                    <span className="truncate">{kit.name}</span>
+                                  </label>
+                                ))
+                              )}
+                            </div>
+                            {reportFilters.selectedKits.length > 0 && (
+                              <p className="text-xs text-blue-600 mt-1.5 font-medium">
+                                {reportFilters.selectedKits.length} kit(s) selected
+                              </p>
+                            )}
                           </div>
                         )}
                         <div className="pt-4 border-t border-gray-200 space-y-3">
