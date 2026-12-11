@@ -155,6 +155,7 @@ const StudentDue = ({ currentUser }) => {
     kit: '',
     selectedKits: [], // Array for multiple kit selection
     selectedStatuses: [], // Array for multiple status selection
+    paymentStatus: 'unpaid',
     includeSummary: true,
     includeItemDetails: false,
   });
@@ -689,6 +690,7 @@ const StudentDue = ({ currentUser }) => {
       selectedStatuses: dueFilters.selectedStatuses && dueFilters.selectedStatuses.length > 0
         ? [...dueFilters.selectedStatuses]
         : [],
+      paymentStatus: 'unpaid',
       includeSummary: true,
       includeItemDetails: false,
     });
@@ -702,7 +704,7 @@ const StudentDue = ({ currentUser }) => {
       const query = new URLSearchParams({
         page: 1,
         limit: 1000000, // Fetch effectively all
-                                                                            showAll: 'true',
+        showAll: 'true',
         search: reportFilters.course ? '' : dueFilters.search,
         course: reportFilters.course,
         branch: reportFilters.branch,
@@ -744,10 +746,13 @@ const StudentDue = ({ currentUser }) => {
       const paidStudents = totalEnrolled - totalPendingStudents;
       const branchStats = reportStats.branchStats || {};
 
-      // Group Data: Course -> Branch -> Year -> Unpaid Students only
+      const isPaidView = reportFilters.paymentStatus === 'paid';
+      const recordsToGroup = isPaidView ? filteredForReport : unpaidRecords;
+
+      // Group Data: Course -> Branch -> Year -> Students
       const groupedData = {};
 
-      unpaidRecords.forEach(record => {
+      recordsToGroup.forEach(record => {
         const course = record.student.course ? record.student.course.toUpperCase() : 'UNKNOWN COURSE';
         const branch = record.student.branch ? record.student.branch.toUpperCase() : 'COMMON / NO BRANCH';
         const year = record.student.year ? `Year ${record.student.year}` : 'Unknown Year';
@@ -823,7 +828,7 @@ const StudentDue = ({ currentUser }) => {
         pdf.setFontSize(11);
         pdf.setTextColor(100, 100, 100);
         pdf.setFont(undefined, 'normal');
-        const emptyMessage = totalEnrolled > 0
+        const emptyMessage = !isPaidView && totalEnrolled > 0
           ? 'All students have paid. No unpaid students for the selected filters.'
           : 'No students found for the selected filters.';
         pdf.text(emptyMessage, 105, yPos + 10, { align: 'center' });
@@ -924,67 +929,35 @@ const StudentDue = ({ currentUser }) => {
 
             yPos += 3;
 
-            // Table Header
-            pdf.setFontSize(9);
-            pdf.setTextColor(0, 0, 0);
-            pdf.setFont(undefined, 'bold');
-            pdf.setFillColor(230, 230, 230);
-            pdf.rect(20, yPos - 3, 170, 6, 'F');
-
             const colName = 22;
             const colRoll = 105;
             const colRemarks = 150;
 
-            pdf.text('Student Name', colName, yPos + 1);
-            pdf.text('Roll Number', colRoll, yPos + 1);
-            // Changed to "Remark" as per user example output
-            const remarksLabel = reportFilters.includeItemDetails ? 'Pending Items' : 'Remark';
-            pdf.text(remarksLabel, colRemarks, yPos + 1);
-            yPos += 8;
+            const hasSelectedKits = reportFilters.selectedKits.length > 0;
+            const relevantKits = hasSelectedKits
+              ? normalizedProducts.filter(p => reportFilters.selectedKits.includes(String(p._id)))
+              : reportFilters.kit
+                ? [normalizedProducts.find(p => String(p._id) === String(reportFilters.kit))].filter(Boolean)
+                : [];
 
-            // Table Rows
-            pdf.setFont(undefined, 'normal');
-            pdf.setFontSize(9);
-
-            studentsInGroup.forEach((record, index) => {
-              const student = record.student;
-              const hasSelectedKits = reportFilters.selectedKits.length > 0;
-
-              const relevantKits = hasSelectedKits
-                ? normalizedProducts.filter(p => reportFilters.selectedKits.includes(String(p._id)))
-                : reportFilters.kit
-                  ? [normalizedProducts.find(p => String(p._id) === String(reportFilters.kit))].filter(Boolean)
-                  : [];
-
-              // Determine row height based on content
-              let rowHeight = 8;
-              let splitItems = null;
-
-              if (reportFilters.includeItemDetails) {
-                let displayItems = record.pendingItems;
-                if (relevantKits.length > 0) {
-                  const relevantKeys = new Set();
-                  relevantKits.forEach(kit => {
-                    relevantKeys.add(kit._key);
-                    if (kit.isSet) {
-                      (kit.setItems || []).forEach(si => {
-                        relevantKeys.add(getItemKey(si.product?.name || si.productNameSnapshot));
-                      });
-                    }
+            const relevantKeys = new Set();
+            if (relevantKits.length > 0) {
+              relevantKits.forEach(kit => {
+                relevantKeys.add(kit._key);
+                if (kit.isSet) {
+                  (kit.setItems || []).forEach(si => {
+                    relevantKeys.add(getItemKey(si.product?.name || si.productNameSnapshot));
                   });
-                  displayItems = record.pendingItems.filter(pi => relevantKeys.has(pi._key));
                 }
-                const itemNames = displayItems.map(pi => pi.name).join(', ');
-                splitItems = pdf.splitTextToSize(itemNames, 35);
-                if (splitItems.length > 1) {
-                  rowHeight += (splitItems.length - 1) * 4;
-                }
-              }
+              });
+            }
 
-              if (checkPageBreak(rowHeight)) {
-                // Redraw headers if page break
-                pdf.setFont(undefined, 'bold');
+            const renderStudentTable = (rows, showPendingDetails) => {
+              const remarksLabel = showPendingDetails ? 'Pending Items' : 'Remark';
+              const drawTableHeader = () => {
                 pdf.setFontSize(9);
+                pdf.setTextColor(0, 0, 0);
+                pdf.setFont(undefined, 'bold');
                 pdf.setFillColor(230, 230, 230);
                 pdf.rect(20, yPos - 3, 170, 6, 'F');
                 pdf.text('Student Name', colName, yPos + 1);
@@ -993,29 +966,95 @@ const StudentDue = ({ currentUser }) => {
                 yPos += 8;
                 pdf.setFont(undefined, 'normal');
                 pdf.setFontSize(9);
-              }
+              };
 
-              if (index % 2 === 0) {
-                pdf.setFillColor(250, 250, 250);
-                pdf.rect(20, yPos - 3, 170, rowHeight, 'F');
-              }
+              drawTableHeader();
 
-              pdf.text((student.name || 'N/A').substring(0, 45), colName, yPos + 2);
-              const rollWithStatus = student.status
-                ? `${student.pin || student.studentId || 'N/A'} [${student.status}]`
-                : (student.pin || student.studentId || 'N/A');
-              pdf.text(rollWithStatus.substring(0, 32), colRoll, yPos + 2);
+              rows.forEach((record, index) => {
+                const student = record.student;
+                let rowHeight = 8;
+                let splitItems = null;
 
+                if (showPendingDetails) {
+                  const displayItems = relevantKits.length > 0
+                    ? record.pendingItems.filter(pi => relevantKeys.has(pi._key))
+                    : record.pendingItems;
+                  const itemNames = displayItems.map(pi => pi.name).join(', ');
+                  splitItems = pdf.splitTextToSize(itemNames, 35);
+                  if (splitItems.length > 1) {
+                    rowHeight += (splitItems.length - 1) * 4;
+                  }
+                }
 
-              if (reportFilters.includeItemDetails && splitItems) {
-                pdf.text(splitItems, colRemarks, yPos + 2);
+                if (checkPageBreak(rowHeight)) {
+                  drawTableHeader();
+                }
+
+                if (index % 2 === 0) {
+                  pdf.setFillColor(250, 250, 250);
+                  pdf.rect(20, yPos - 3, 170, rowHeight, 'F');
+                }
+
+                pdf.text((student.name || 'N/A').substring(0, 45), colName, yPos + 2);
+                const rollWithStatus = student.status
+                  ? `${student.pin || student.studentId || 'N/A'} [${student.status}]`
+                  : (student.pin || student.studentId || 'N/A');
+                pdf.text(rollWithStatus.substring(0, 32), colRoll, yPos + 2);
+
+                if (showPendingDetails && splitItems) {
+                  pdf.text(splitItems, colRemarks, yPos + 2);
+                } else {
+                  // Return empty string for Remarks column as requested
+                  pdf.text('', colRemarks, yPos + 2);
+                }
+
+                yPos += rowHeight;
+              });
+            };
+
+            if (!isPaidView) {
+              renderStudentTable(studentsInGroup, reportFilters.includeItemDetails);
+            } else {
+              const paidInGroup = studentsInGroup.filter(r => (r.pendingItems?.length || 0) === 0);
+              const unpaidInGroup = studentsInGroup.filter(r => (r.pendingItems?.length || 0) > 0);
+
+              checkPageBreak(18);
+              pdf.setFontSize(10);
+              pdf.setTextColor(0, 0, 0);
+              pdf.setFont(undefined, 'bold');
+              pdf.text(`Paid List (${paidInGroup.length})`, 20, yPos);
+              yPos += 5;
+
+              if (paidInGroup.length > 0) {
+                renderStudentTable(paidInGroup, false);
               } else {
-                // Return empty string for Remarks column as requested
-                pdf.text('', colRemarks, yPos + 2);
+                pdf.setFontSize(9);
+                pdf.setFont(undefined, 'normal');
+                pdf.setTextColor(100, 100, 100);
+                pdf.text('No paid students.', 22, yPos);
+                pdf.setTextColor(0, 0, 0);
+                yPos += 6;
               }
 
-              yPos += rowHeight;
-            });
+              yPos += 4;
+              checkPageBreak(18);
+              pdf.setFontSize(10);
+              pdf.setTextColor(0, 0, 0);
+              pdf.setFont(undefined, 'bold');
+              pdf.text(`Unpaid List (${unpaidInGroup.length})`, 20, yPos);
+              yPos += 5;
+
+              if (unpaidInGroup.length > 0) {
+                renderStudentTable(unpaidInGroup, reportFilters.includeItemDetails);
+              } else {
+                pdf.setFontSize(9);
+                pdf.setFont(undefined, 'normal');
+                pdf.setTextColor(100, 100, 100);
+                pdf.text('No unpaid students.', 22, yPos);
+                pdf.setTextColor(0, 0, 0);
+                yPos += 6;
+              }
+            }
 
             yPos += 5; // Spacing after year table
           });
@@ -1602,6 +1641,18 @@ const StudentDue = ({ currentUser }) => {
                     {reportSemesterOptions.map(semester => (
                       <option key={semester} value={String(semester)}>{`Semester ${semester}`}</option>
                     ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Payment Status</label>
+                  <select
+                    value={reportFilters.paymentStatus}
+                    onChange={(e) => setReportFilters({ ...reportFilters, paymentStatus: e.target.value })}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                  >
+                    <option value="unpaid">Unpaid</option>
+                    <option value="paid">Paid</option>
                   </select>
                 </div>
 
