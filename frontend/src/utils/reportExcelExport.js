@@ -327,13 +327,25 @@ export const exportDailyBreakdownReportExcel = async ({
   sheet.mergeCells(rowNum, 1, rowNum, 4);
   incomeRow.getCell(1).value = 'DAILY INCOME';
   styleSummaryLabelCell(incomeRow.getCell(1), COLORS.incomeFill, COLORS.incomeFont);
+  let incomeTotal = 0;
   days.forEach((day, index) => {
-    const dayRevenue = dailyRevenue.get(day.key) || 0;
+    let dayRevenue = 0;
+    sortedByGroupItems.forEach((itemName) => {
+      const price = getProductPrice(itemName) || 0;
+      const qtyMap =
+        paymentFilter === 'cash'
+          ? itemDailySalesCash?.get(itemName)
+          : paymentFilter === 'online'
+            ? itemDailySalesOnline?.get(itemName)
+            : itemDailySales.get(itemName);
+      const qty = qtyMap?.get(day.key) || 0;
+      dayRevenue += qty * price;
+    });
+    incomeTotal += dayRevenue;
     const cell = incomeRow.getCell(5 + index);
     cell.value = dayRevenue > 0 ? formatCurrency(dayRevenue) : '-';
     styleCurrencyCell(cell, COLORS.incomeFill, COLORS.incomeFont);
   });
-  const incomeTotal = Array.from(dailyRevenue.values()).reduce((sum, rev) => sum + rev, 0);
   const incomeTotalCell = incomeRow.getCell(totalColIdx);
   incomeTotalCell.value = formatCurrency(incomeTotal);
   styleCurrencyCell(incomeTotalCell, COLORS.incomeTotalFill, COLORS.incomeFont);

@@ -4,7 +4,8 @@ import {
   LayoutGrid, GraduationCap, Briefcase, Building2, Package,
   ArrowRightLeft, ShoppingCart, Receipt, TrendingUp, ClipboardList,
   UserPlus, ClipboardCheck, ShieldCheck, Settings, ChevronLeft,
-  ChevronRight, ChevronDown, LogOut, X, Plus, List, CalendarClock
+  ChevronRight, ChevronDown, LogOut, X, Plus, List, CalendarClock,
+  BarChart3, Layers
 } from 'lucide-react';
 import { hasViewAccess } from './utils/permissions';
 import { apiUrl } from './utils/api';
@@ -156,7 +157,9 @@ const Sidebar = ({ onLogout, isMobile: isMobileProp, sidebarOpen, setSidebarOpen
     {
       title: 'REPORTS',
       items: [
-        { path: '/transactions', label: 'Reports', icon: Receipt, permissionKeys: ['reports-daily', 'reports-monthly', 'reports-stock', 'transactions'] },
+        { path: '/transactions', label: 'Transactions', icon: Receipt, permissionKeys: ['reports-daily', 'transactions'] },
+        { path: '/sale-report', label: 'Sale Report', icon: BarChart3, permissionKeys: ['reports-monthly', 'transactions'] },
+        { path: '/stock-report', label: 'Stock Report', icon: Layers, permissionKeys: ['reports-stock', 'transactions'] },
         { path: '/profit-report', label: 'Profit Report', icon: TrendingUp, permissionKey: 'profit-report' },
         { path: '/student-due', label: 'Student Due', icon: ClipboardList, permissionKeys: ['student-due', 'reports-daily', 'reports-monthly', 'reports-stock', 'transactions'] },
       ]

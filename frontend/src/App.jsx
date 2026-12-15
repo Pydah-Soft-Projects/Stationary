@@ -59,6 +59,9 @@ const ManageStock = lazy(() => import('./pages/ManageStock'));
 const HomePage = lazy(() => import('./pages/HomePage'));
 const CourseManagement = lazy(() => import('./pages/CourseManagement'));
 const Reports = lazy(() => import('./pages/Reports'));
+const TransactionsReport = lazy(() => import('./pages/TransactionsReport'));
+const SaleReport = lazy(() => import('./pages/SaleReport'));
+const StockReport = lazy(() => import('./pages/StockReport'));
 const Settings = lazy(() => import('./pages/Settings'));
 const StudentDue = lazy(() => import('./pages/StudentDue.jsx'));
 const AuditLogs = lazy(() => import('./pages/AuditLogs.jsx'));
@@ -90,8 +93,8 @@ const resolveDefaultPath = (user) => {
     { key: 'manage-stock', path: '/manage-stock' },
     { key: 'change-transaction-date', path: '/change-transaction-date' },
     { key: 'reports-daily', path: '/transactions' },
-    { key: 'reports-monthly', path: '/transactions' },
-    { key: 'reports-stock', path: '/transactions' },
+    { key: 'reports-monthly', path: '/sale-report' },
+    { key: 'reports-stock', path: '/stock-report' },
     { key: 'transactions', path: '/transactions' },
     { key: 'profit-report', path: '/profit-report' },
     { key: 'settings', path: '/settings' },
@@ -732,8 +735,24 @@ function App() {
                   <Route
                     path="/transactions"
                     element={
-                      <ProtectedRoute currentUser={currentUser} requiredPermissions={['reports-daily', 'reports-monthly', 'reports-stock', 'transactions']}>
-                        <Reports currentUser={currentUser} />
+                      <ProtectedRoute currentUser={currentUser} requiredPermissions={['reports-daily', 'transactions']}>
+                        <TransactionsReport currentUser={currentUser} />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/sale-report"
+                    element={
+                      <ProtectedRoute currentUser={currentUser} requiredPermissions={['reports-monthly', 'transactions']}>
+                        <SaleReport currentUser={currentUser} />
+                      </ProtectedRoute>
+                    }
+                  />
+                  <Route
+                    path="/stock-report"
+                    element={
+                      <ProtectedRoute currentUser={currentUser} requiredPermissions={['reports-stock', 'transactions']}>
+                        <StockReport currentUser={currentUser} />
                       </ProtectedRoute>
                     }
                   />
