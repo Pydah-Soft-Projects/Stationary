@@ -80,10 +80,10 @@ const styleQtyCellWithBreakdown = (cell, fill, qty, cashQty = 0, onlineQty = 0, 
     if (onlineQty > 0) parts.push(`O:${onlineQty}`);
     text += `\n(${parts.join(', ')})`;
     cell.value = text;
-    cell.alignment = { vertical: 'middle', horizontal: 'right', wrapText: true };
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
   } else {
     cell.value = qty > 0 ? qty : '-';
-    cell.alignment = { vertical: 'middle', horizontal: 'right' };
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
   }
 };
 
@@ -228,7 +228,7 @@ export const exportMonthlySaleReportExcel = async ({
   grandTotalCell.value = grandTotal;
   styleQtyCell(grandTotalCell, COLORS.grandTotalColFill, grandTotal, true);
 
-  sheet.views = [{ state: 'frozen', ySplit: headerRowNum, activeCell: 'A1' }];
+  sheet.views = [{ state: 'frozen', xSplit: 4, ySplit: headerRowNum, activeCell: `E${headerRowNum + 1}` }];
 
   const dateStamp = new Date().toISOString().split('T')[0];
   const warehousePart = warehouseName ? `_${sanitizeFilename(warehouseName)}` : '';
@@ -253,6 +253,8 @@ export const exportDailyBreakdownReportExcel = async ({
     dailyTotals,
     dailyTotalsCash,
     dailyTotalsOnline,
+    dailyCashRevenue,
+    dailyOnlineRevenue,
     dailyTransferRevenue,
     monthName,
     dateRangeText,
@@ -278,7 +280,7 @@ export const exportDailyBreakdownReportExcel = async ({
   sheet.getColumn(3).width = 14;
   sheet.getColumn(4).width = 11;
   days.forEach((_, index) => {
-    sheet.getColumn(5 + index).width = 12;
+    sheet.getColumn(5 + index).width = 16;
   });
   sheet.getColumn(totalColIdx).width = 14;
   sheet.getColumn(basePriceColIdx).width = 16;
@@ -305,19 +307,6 @@ export const exportDailyBreakdownReportExcel = async ({
     : `Daily breakdown of sales for selected month${filterDesc}`;
   subtitleCell.font = { size: 10, color: { argb: 'FF6B7280' } };
   rowNum += 2;
-
-  const headerRow = sheet.getRow(rowNum);
-  headerRow.values = ['S.No', 'Item Name', 'Price', 'GST %', ...days.map((d) => d.name.toUpperCase()), 'TOTAL', 'BASE PRICE', 'GST', 'TOTAL AMOUNT'];
-  styleHeaderRow(headerRow, totalCols);
-  headerRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
-  headerRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
-  headerRow.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
-  headerRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'center' };
-  headerRow.getCell(basePriceColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
-  headerRow.getCell(gstAmountColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
-  headerRow.getCell(totalAmountColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
-  const headerRowNum = rowNum;
-  rowNum += 1;
 
   const incomeRow = sheet.getRow(rowNum);
   sheet.mergeCells(rowNum, 1, rowNum, 4);
@@ -352,6 +341,43 @@ export const exportDailyBreakdownReportExcel = async ({
   });
   rowNum += 1;
 
+  // Distinguished Cash / Online row (transaction payment amounts, independent of item price/quantity)
+  const paymentSplitRow = sheet.getRow(rowNum);
+  paymentSplitRow.height = 34;
+  sheet.mergeCells(rowNum, 1, rowNum, 4);
+  paymentSplitRow.getCell(1).value = 'Cash / Online Sales';
+  styleSummaryLabelCell(paymentSplitRow.getCell(1), 'FFEFF6FF', 'FF1E40AF');
+  let totalCashCollected = 0;
+  let totalOnlineCollected = 0;
+  days.forEach((day, index) => {
+    const cashVal = Number(dailyCashRevenue?.get(day.key) || 0);
+    const onlineVal = Number(dailyOnlineRevenue?.get(day.key) || 0);
+    totalCashCollected += cashVal;
+    totalOnlineCollected += onlineVal;
+    const cell = paymentSplitRow.getCell(5 + index);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF6FF' } };
+    cell.font = { bold: true, size: 9, color: { argb: (cashVal > 0 || onlineVal > 0) ? 'FF1E40AF' : COLORS.mutedFont } };
+    cell.alignment = { vertical: 'middle', horizontal: 'right', wrapText: true };
+    cell.value = (cashVal > 0 || onlineVal > 0)
+      ? `Cash: ${formatCurrency(cashVal)}\nOnline: ${formatCurrency(onlineVal)}`
+      : '-';
+    applyBorder(cell);
+  });
+  const paymentSplitTotalCell = paymentSplitRow.getCell(totalColIdx);
+  paymentSplitTotalCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
+  paymentSplitTotalCell.font = { bold: true, size: 9, color: { argb: 'FF1E40AF' } };
+  paymentSplitTotalCell.alignment = { vertical: 'middle', horizontal: 'right', wrapText: true };
+  paymentSplitTotalCell.value = (totalCashCollected > 0 || totalOnlineCollected > 0)
+    ? `Cash: ${formatCurrency(totalCashCollected)}\nOnline: ${formatCurrency(totalOnlineCollected)}`
+    : '-';
+  applyBorder(paymentSplitTotalCell);
+  [basePriceColIdx, gstAmountColIdx, totalAmountColIdx].forEach((colIdx) => {
+    const c = paymentSplitRow.getCell(colIdx);
+    c.value = '';
+    styleCurrencyCell(c, 'FFDBEAFE', 'FF1E40AF');
+  });
+  rowNum += 1;
+
   const transferRow = sheet.getRow(rowNum);
   transferRow.getCell(1).value = '';
   styleSummaryLabelCell(transferRow.getCell(1), COLORS.transferFill, COLORS.transferFont, false);
@@ -373,6 +399,23 @@ export const exportDailyBreakdownReportExcel = async ({
     c.value = '';
     styleCurrencyCell(c, COLORS.transferTotalFill, COLORS.transferFont);
   });
+  rowNum += 1;
+
+  const headerRow = sheet.getRow(rowNum);
+  headerRow.values = ['S.No', 'Item Name', 'Price', 'GST %', ...days.map((d) => d.name.toUpperCase()), 'TOTAL', 'BASE PRICE', 'GST', 'TOTAL AMOUNT'];
+  styleHeaderRow(headerRow, totalCols);
+  headerRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+  headerRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
+  headerRow.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
+  headerRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'center' };
+  days.forEach((_, index) => {
+    headerRow.getCell(5 + index).alignment = { vertical: 'middle', horizontal: 'center' };
+  });
+  headerRow.getCell(totalColIdx).alignment = { vertical: 'middle', horizontal: 'center' };
+  headerRow.getCell(basePriceColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+  headerRow.getCell(gstAmountColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+  headerRow.getCell(totalAmountColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+  const headerRowNum = rowNum;
   rowNum += 1;
 
   let grandBasePrice = 0;
@@ -514,7 +557,7 @@ export const exportDailyBreakdownReportExcel = async ({
   styleGrandAmountCell(gstAmountColIdx, Math.round(grandGstAmount * 100) / 100);
   styleGrandAmountCell(totalAmountColIdx, Math.round(grandTotalAmount * 100) / 100);
 
-  sheet.views = [{ state: 'frozen', ySplit: headerRowNum, activeCell: 'A1' }];
+  sheet.views = [{ state: 'frozen', xSplit: 4, ySplit: headerRowNum, activeCell: `E${headerRowNum + 1}` }];
 
   // ==========================================
   // SHEET 2: GST Calculation

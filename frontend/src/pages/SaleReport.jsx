@@ -563,13 +563,33 @@ const SaleReport = ({ currentUser }) => {
     const itemDailySalesCash = new Map(); // itemName -> { dayKey -> cashQty }
     const itemDailySalesOnline = new Map(); // itemName -> { dayKey -> onlineQty }
     const allItems = new Set();
-    const dailyRevenue = new Map(); // dayKey -> revenue (includes student + paid college/branch transfers)
+    const dailyRevenue = new Map(); // dayKey -> revenue (qty * price)
+    const dailyCashRevenue = new Map(); // dayKey -> transaction cash revenue
+    const dailyOnlineRevenue = new Map(); // dayKey -> transaction online revenue
     const dailyTransferRevenue = new Map(); // dayKey -> revenue from college/branch transfers only (for table row)
 
     filteredDayWiseBreakdown.forEach(day => {
       const dayKey = day.date; // Format: YYYY-MM-DD
       allDays.add(dayKey);
       const txs = day.transactions || [];
+      const nonTransferTxs = txs.filter(t => t.transactionType !== 'college_transfer' && t.transactionType !== 'branch_transfer');
+      const isOnlineMethod = (m) => ['online', 'gpay', 'phonepe', 'net banking'].includes((m || '').toLowerCase());
+
+      let cashRev = 0;
+      let onlineRev = 0;
+      nonTransferTxs.filter(t => t.isPaid).forEach(t => {
+        const method = (t.paymentMethod || '').toLowerCase();
+        if (method === 'cash') {
+          cashRev += t.totalAmount || 0;
+        } else if (isOnlineMethod(method)) {
+          onlineRev += t.totalAmount || 0;
+        } else if (method === 'split') {
+          cashRev += t.cashAmount || 0;
+          onlineRev += t.onlineAmount || 0;
+        }
+      });
+      dailyCashRevenue.set(dayKey, cashRev);
+      dailyOnlineRevenue.set(dayKey, onlineRev);
 
       let transferRev = 0;
       if (dailyPaymentFilter === 'all') {
@@ -685,6 +705,8 @@ const SaleReport = ({ currentUser }) => {
       dailyTotalsCash: dailyTotalsCash,
       dailyTotalsOnline: dailyTotalsOnline,
       dailyRevenue: dailyRevenue,
+      dailyCashRevenue: dailyCashRevenue,
+      dailyOnlineRevenue: dailyOnlineRevenue,
       dailyTransferRevenue: dailyTransferRevenue,
       monthName: getCoveredMonthsLabel(
         dailyStartDate,
@@ -1305,81 +1327,41 @@ const SaleReport = ({ currentUser }) => {
                           t => t.transactionType !== 'college_transfer' && t.transactionType !== 'branch_transfer'
                         );
 
-                        let cardTotalAmount = 0;
-                        let cardPaidAmount = 0;
-                        let cardUnpaidAmount = 0;
-                        let cardTxCount = 0;
-
-                        if (dailyPaymentFilter === 'cash') {
-                          cardPaidAmount = nonTransferTxs.filter(t => t.isPaid).reduce((sum, t) => {
-                            const method = (t.paymentMethod || '').toLowerCase();
-                            if (method === 'cash') return sum + (t.totalAmount || 0);
-                            if (method === 'split') return sum + (t.cashAmount || 0);
-                            return sum;
-                          }, 0);
-                          cardUnpaidAmount = nonTransferTxs.filter(t => !t.isPaid).reduce((sum, t) => {
-                            const method = (t.paymentMethod || '').toLowerCase();
-                            if (method === 'cash') return sum + (t.totalAmount || 0);
-                            if (method === 'split') return sum + (t.cashAmount || 0);
-                            return sum;
-                          }, 0);
-                          cardTotalAmount = cardPaidAmount + cardUnpaidAmount;
-                          cardTxCount = nonTransferTxs.filter(t => {
-                            const method = (t.paymentMethod || '').toLowerCase();
-                            return method === 'cash' || method === 'split';
-                          }).length;
-                        } else if (dailyPaymentFilter === 'online') {
-                          const isOnline = (m) => ['online', 'gpay', 'phonepe', 'net banking'].includes((m || '').toLowerCase());
-                          cardPaidAmount = nonTransferTxs.filter(t => t.isPaid).reduce((sum, t) => {
-                            const method = (t.paymentMethod || '').toLowerCase();
-                            if (isOnline(method)) return sum + (t.totalAmount || 0);
-                            if (method === 'split') return sum + (t.onlineAmount || 0);
-                            return sum;
-                          }, 0);
-                          cardUnpaidAmount = nonTransferTxs.filter(t => !t.isPaid).reduce((sum, t) => {
-                            const method = (t.paymentMethod || '').toLowerCase();
-                            if (isOnline(method)) return sum + (t.totalAmount || 0);
-                            if (method === 'split') return sum + (t.onlineAmount || 0);
-                            return sum;
-                          }, 0);
-                          cardTotalAmount = cardPaidAmount + cardUnpaidAmount;
-                          cardTxCount = nonTransferTxs.filter(t => {
-                            const method = (t.paymentMethod || '').toLowerCase();
-                            return isOnline(method) || method === 'split';
-                          }).length;
-                        } else {
-                          cardTotalAmount = nonTransferTxs.reduce((sum, t) => sum + (t.totalAmount || 0), 0);
-                          cardPaidAmount = nonTransferTxs.filter(t => t.isPaid).reduce((sum, t) => sum + (t.totalAmount || 0), 0);
-                          cardUnpaidAmount = nonTransferTxs.filter(t => !t.isPaid).reduce((sum, t) => sum + (t.totalAmount || 0), 0);
-                          cardTxCount = filteredTransactions.length;
-                        }
+                        const isOnlineMethod = (m) => ['online', 'gpay', 'phonepe', 'net banking'].includes((m || '').toLowerCase());
+                        const cardTotalAmount = nonTransferTxs.reduce((sum, t) => sum + (t.totalAmount || 0), 0);
+                        let cardCashAmount = 0;
+                        let cardOnlineAmount = 0;
+                        nonTransferTxs.filter(t => t.isPaid).forEach(t => {
+                          const method = (t.paymentMethod || '').toLowerCase();
+                          if (method === 'cash') {
+                            cardCashAmount += t.totalAmount || 0;
+                          } else if (isOnlineMethod(method)) {
+                            cardOnlineAmount += t.totalAmount || 0;
+                          } else if (method === 'split') {
+                            cardCashAmount += t.cashAmount || 0;
+                            cardOnlineAmount += t.onlineAmount || 0;
+                          }
+                        });
+                        const cardTxCount = filteredTransactions.length;
 
                         return (
                           <div className="space-y-4">
                             {/* Month Summary Cards */}
                             <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
                               <div className="bg-blue-50 rounded-lg p-4">
-                                <p className="text-xs text-gray-600 mb-1">
-                                  Total Amount {dailyPaymentFilter === 'cash' ? '(Cash)' : (dailyPaymentFilter === 'online' ? '(Online)' : '')}
-                                </p>
+                                <p className="text-xs text-gray-600 mb-1">Total Amount</p>
                                 <p className="text-lg font-bold text-blue-700">{formatCurrency(cardTotalAmount)}</p>
                               </div>
                               <div className="bg-green-50 rounded-lg p-4">
-                                <p className="text-xs text-gray-600 mb-1">
-                                  Paid Amount {dailyPaymentFilter === 'cash' ? '(Cash)' : (dailyPaymentFilter === 'online' ? '(Online)' : '')}
-                                </p>
-                                <p className="text-lg font-bold text-green-700">{formatCurrency(cardPaidAmount)}</p>
+                                <p className="text-xs text-gray-600 mb-1">Cash Amount</p>
+                                <p className="text-lg font-bold text-green-700">{formatCurrency(cardCashAmount)}</p>
                               </div>
-                              <div className="bg-red-50 rounded-lg p-4">
-                                <p className="text-xs text-gray-600 mb-1">
-                                  Unpaid Amount {dailyPaymentFilter === 'cash' ? '(Cash)' : (dailyPaymentFilter === 'online' ? '(Online)' : '')}
-                                </p>
-                                <p className="text-lg font-bold text-red-700">{formatCurrency(cardUnpaidAmount)}</p>
+                              <div className="bg-indigo-50 rounded-lg p-4">
+                                <p className="text-xs text-gray-600 mb-1">Online Amount</p>
+                                <p className="text-lg font-bold text-indigo-700">{formatCurrency(cardOnlineAmount)}</p>
                               </div>
                               <div className="bg-purple-50 rounded-lg p-4">
-                                <p className="text-xs text-gray-600 mb-1">
-                                  Transactions {dailyPaymentFilter === 'cash' ? '(Cash)' : (dailyPaymentFilter === 'online' ? '(Online)' : '')}
-                                </p>
+                                <p className="text-xs text-gray-600 mb-1">Transactions</p>
                                 <p className="text-lg font-bold text-purple-700">{cardTxCount}</p>
                               </div>
                             </div>
