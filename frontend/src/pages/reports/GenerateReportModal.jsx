@@ -1415,8 +1415,14 @@ const GenerateReportModal = ({
                 )
               : [];
 
-          if (targetKitList.length > 0 || (Array.isArray(reportFilters.selectedKits) && reportFilters.selectedKits.length > 0) || reportFilters.academicYear) {
+          const hasSelectedKitsFilter = Array.isArray(reportFilters.selectedKits) && reportFilters.selectedKits.length > 0;
+          const selectedAcademicYearNorm = reportFilters.academicYear
+            ? normalizeAcademicYearLabel(reportFilters.academicYear)
+            : '';
+
+          if (hasSelectedKitsFilter || selectedAcademicYearNorm) {
             const targetKitIdSet = new Set(targetKitList.map(k => String(k._id)));
+            const allKnownKitIdSet = new Set((academicKits || []).map(k => String(k._id)));
             const targetKitNameSet = new Set(
               targetKitList
                 .map(k => String(k.name || '').trim().toLowerCase())
@@ -1424,10 +1430,27 @@ const GenerateReportModal = ({
             );
             reportTransactions = reportTransactions
               .map(trans => {
+                const transAy = normalizeAcademicYearLabel(
+                  getDefaultAcademicYear(new Date(trans.distributionDate || trans.transactionDate || trans.createdAt || Date.now()))
+                );
                 const matchedItems = (trans.items || []).filter(item => {
                   const itemProdId = String(item.productId?._id || item.productId || item.product?._id || item.product || '');
                   const itemNameLower = String(item.name || '').trim().toLowerCase();
-                  return (itemProdId && targetKitIdSet.has(itemProdId)) || (itemNameLower && targetKitNameSet.has(itemNameLower));
+
+                  if (hasSelectedKitsFilter) {
+                    if (itemProdId) return targetKitIdSet.has(itemProdId);
+                    return Boolean(itemNameLower && targetKitNameSet.has(itemNameLower));
+                  }
+
+                  // Academic Year filter without specific kits selected:
+                  // Match kits strictly by their tagged academicYears (via productId), and non-kit items by transaction date AY
+                  if (itemProdId && (allKnownKitIdSet.has(itemProdId) || item.isSet)) {
+                    return targetKitIdSet.has(itemProdId);
+                  }
+                  if (item.isSet && itemNameLower) {
+                    return targetKitNameSet.has(itemNameLower);
+                  }
+                  return transAy === selectedAcademicYearNorm;
                 });
                 if (matchedItems.length === 0) return null;
                 if (matchedItems.length === (trans.items || []).length) return trans;

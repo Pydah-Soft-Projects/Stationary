@@ -59,6 +59,15 @@ const normalizeStudentRow = (row) => {
   const batch = deriveValue(row, ['batch', 'academic_year', 'academicYear', 'admission_batch', 'admissionBatch'], null);
   const status = deriveValue(row, ['status', 'admission_status', 'admissionStatus', 'student_status', 'studentStatus', 'admission_state'], null);
   const phoneNumber = deriveValue(row, ['student_mobile', 'parent_mobile1', 'parent_mobile2', 'mobile', 'phone', 'contact'], '');
+  let quota = deriveValue(row, ['quota', 'stud_type', 'studType'], null);
+  if (!quota && row?.student_data) {
+    try {
+      const sd = typeof row.student_data === 'string' ? JSON.parse(row.student_data) : row.student_data;
+      quota = sd?.courseInfo?.quota || sd?.leadData?.quota || sd?.quota || null;
+    } catch {
+      // ignore malformed student_data JSON
+    }
+  }
 
   // Helper to normalize Year/Sem (handles Roman Numerals common in Indian colleges)
   const normalizeAcademicUnit = (val) => {
@@ -91,6 +100,7 @@ const normalizeStudentRow = (row) => {
     academicYear: batch ? String(batch).trim() : null,
     status: status || null,
     phoneNumber: phoneNumber || '',
+    quota: quota ? String(quota).trim() : null,
     _sourceRow: row,
   };
 };

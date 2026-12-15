@@ -12,6 +12,7 @@ import {
   getProductYears,
   isAddOnProductForStudent,
 } from '../utils/productApplicability';
+import { getDefaultAcademicYear } from '../utils/academicYears';
 
 const toLocalDateInput = (date) => {
   if (!date) return '';
@@ -429,6 +430,7 @@ const StudentDetail = ({
           ...item,
           isSet: Boolean(product?.isSet || item.isSet),
           status: item.status || 'fulfilled',
+          academicYears: Array.isArray(product?.academicYears) ? product.academicYears : [],
           setComponents,
         };
       }),
@@ -918,6 +920,10 @@ const StudentDetail = ({
                     <p className="text-sm font-medium text-gray-500">{student.phoneNumber}</p>
                   </div>
                 )}
+                <div className="space-y-1">
+                  <p className=" uppercase tracking-wide">Quota</p>
+                  <p className="text-sm font-medium text-gray-500">{student.quota || 'N/A'}</p>
+                </div>
               </div>
             </div>
           </aside>
@@ -1071,6 +1077,19 @@ const StudentDetail = ({
               ) : (
                 <div className="space-y-3">
                   {displayTransactions.map((transaction) => {
+                    const itemAcademicYears = Array.from(
+                      new Set(
+                        (transaction.items || [])
+                          .flatMap((it) => (Array.isArray(it.academicYears) ? it.academicYears : []))
+                          .map((ay) => String(ay || '').trim())
+                          .filter(Boolean)
+                      )
+                    );
+                    const txAcademicYear =
+                      itemAcademicYears.length > 0
+                        ? itemAcademicYears.join(', ')
+                        : getDefaultAcademicYear(new Date(transaction.transactionDate || transaction.createdAt || Date.now()));
+
                     const TransactionPrintComponent = ({ transaction }) => {
                       const transactionRef = useRef(null);
                       const triggerPrint = useReactToPrint({
@@ -1149,6 +1168,9 @@ const StudentDetail = ({
                                     <Package size={12} />
                                     <span>{transaction.items?.length || 0} item{transaction.items?.length !== 1 ? 's' : ''}</span>
                                   </div>
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-medium">
+                                    Academic Year: {txAcademicYear}
+                                  </span>
                                 </div>
                               </div>
                               <div className="ml-4 flex items-center gap-2">
