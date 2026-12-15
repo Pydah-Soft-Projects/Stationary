@@ -1,11 +1,11 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Plus, Search, Filter, Package, Eye, Edit, Trash2, X, Save, Calendar, DollarSign, FileText, Layers, MinusCircle, LayoutGrid, Table, Archive, Users, Tag } from 'lucide-react';
+import { Plus, Search, Filter, Package, Eye, Edit, Trash2, X, Save, Calendar, DollarSign, FileText, Layers, MinusCircle, LayoutGrid, Table, Archive, Users } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
 import { hasFullAccess } from '../../utils/permissions';
 import { formatAcademicYearsDisplay } from '../../utils/productApplicability';
 import { getAcademicYearOptions, getDefaultAcademicYear } from '../../utils/academicYears';
 
-const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, currentCourse, products = [], setProducts, currentUser, viewContext = 'central', externalAddTrigger, externalGroupTrigger }) => {
+const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, currentCourse, products = [], setProducts, currentUser, viewContext = 'central', externalAddTrigger }) => {
   // Check access level
   const isSuperAdmin = currentUser?.role === 'Administrator';
   const permissions = currentUser?.permissions || [];
@@ -39,17 +39,6 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
     }
   }, [externalAddTrigger]);
 
-  // Handle external trigger for Add Group button in ManageStock
-  useEffect(() => {
-    if (externalGroupTrigger) {
-      setShowGroupModal(true);
-      setGroupModalError('');
-      setGroupModalSuccess('');
-      fetchProductGroups();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [externalGroupTrigger]);
-
   const handleQuickIncrease = () => {
     const adjustAmt = Math.round(Number(priceAdjustVal));
     if (isNaN(adjustAmt) || adjustAmt <= 0) return;
@@ -74,7 +63,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
   const [formData, setFormData] = useState({
     name: '',
     description: '',
-    group: '',
+    gstPercent: 0,
     price: '',
     stock: 0,
     remarks: '',
@@ -179,101 +168,6 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
   }, [products, setItemCategories]);
 
   const [productTypeFilter, setProductTypeFilter] = useState('single'); // 'single', 'set', or ''
-  const [selectedGroup, setSelectedGroup] = useState(''); // '', 'ungrouped', or group name
-  const [isCreatingNewGroup, setIsCreatingNewGroup] = useState(false);
-  const [newGroupInput, setNewGroupInput] = useState('');
-  const [serverGroups, setServerGroups] = useState([]);
-  const [showGroupModal, setShowGroupModal] = useState(false);
-  const [groupModalNewName, setGroupModalNewName] = useState('');
-  const [editingGroupName, setEditingGroupName] = useState(null);
-  const [editingGroupNewName, setEditingGroupNewName] = useState('');
-  const [groupModalSaving, setGroupModalSaving] = useState(false);
-  const [groupModalError, setGroupModalError] = useState('');
-  const [groupModalSuccess, setGroupModalSuccess] = useState('');
-
-  const fetchProductGroups = async () => {
-    try {
-      const res = await fetch(apiUrl('/api/products/groups'));
-      if (res.ok) {
-        const data = await res.json();
-        setServerGroups(Array.isArray(data) ? data : []);
-      }
-    } catch (err) {
-      console.warn('Failed to fetch product groups:', err);
-    }
-  };
-
-  useEffect(() => {
-    fetchProductGroups();
-  }, []);
-
-  // Collect distinct product groups from serverGroups + loaded products
-  const { existingGroups, groupDetailsList } = useMemo(() => {
-    const map = new Map(); // lower -> { name, productCount }
-
-    (serverGroups || []).forEach(g => {
-      const name = typeof g === 'string' ? g.trim() : (g?.name || '').trim();
-      if (name) {
-        const lower = name.toLowerCase();
-        if (!map.has(lower)) {
-          map.set(lower, { name, productCount: 0 });
-        }
-      }
-    });
-
-    (products || []).forEach(p => {
-      const g = typeof p?.group === 'string' ? p.group.trim() : '';
-      if (g) {
-        const lower = g.toLowerCase();
-        if (!map.has(lower)) {
-          map.set(lower, { name: g, productCount: 1 });
-        } else {
-          map.get(lower).productCount += 1;
-        }
-      }
-    });
-
-    if (formData.group && formData.group.trim()) {
-      const g = formData.group.trim();
-      const lower = g.toLowerCase();
-      if (!map.has(lower)) {
-        map.set(lower, { name: g, productCount: 0 });
-      }
-    }
-
-    const details = Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-    return {
-      existingGroups: details.map(d => d.name),
-      groupDetailsList: details,
-    };
-  }, [serverGroups, products, formData.group]);
-
-  const GROUP_BADGE_COLORS = [
-    'bg-teal-50 text-teal-700 border-teal-200',
-    'bg-blue-50 text-blue-700 border-blue-200',
-    'bg-purple-50 text-purple-700 border-purple-200',
-    'bg-amber-50 text-amber-700 border-amber-200',
-    'bg-rose-50 text-rose-700 border-rose-200',
-    'bg-emerald-50 text-emerald-700 border-emerald-200',
-    'bg-indigo-50 text-indigo-700 border-indigo-200',
-    'bg-orange-50 text-orange-700 border-orange-200',
-    'bg-cyan-50 text-cyan-700 border-cyan-200',
-    'bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200',
-  ];
-
-  const getGroupBadgeClasses = (groupName) => {
-    const normalized = (groupName || '').trim().toLowerCase();
-    if (!normalized) return 'bg-gray-50 text-gray-600 border-gray-200';
-    const idx = existingGroups.findIndex(g => g.toLowerCase() === normalized);
-    if (idx !== -1) {
-      return GROUP_BADGE_COLORS[idx % GROUP_BADGE_COLORS.length];
-    }
-    let hash = 0;
-    for (let i = 0; i < normalized.length; i++) {
-      hash = (hash * 31 + normalized.charCodeAt(i)) >>> 0;
-    }
-    return GROUP_BADGE_COLORS[hash % GROUP_BADGE_COLORS.length];
-  };
 
   const filteredProducts = useMemo(() => {
     return (products || []).filter(p => {
@@ -293,27 +187,17 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
         if (productTypeFilter === 'set' && !p.isSet) return false;
       }
 
-      if (selectedGroup) {
-        const prodGroup = (p.group || '').trim().toLowerCase();
-        if (selectedGroup === 'ungrouped') {
-          if (prodGroup) return false;
-        } else if (prodGroup !== selectedGroup.trim().toLowerCase()) {
-          return false;
-        }
-      }
-
       // Search filter
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
         const matchesName = p.name?.toLowerCase().includes(query);
         const matchesDescription = p.description?.toLowerCase().includes(query);
-        const matchesGroup = p.group?.toLowerCase().includes(query);
-        if (!matchesName && !matchesDescription && !matchesGroup) return false;
+        if (!matchesName && !matchesDescription) return false;
       }
 
       return true;
     }).sort((a, b) => a.name.localeCompare(b.name));
-  }, [products, selectedCourse, selectedYear, searchQuery, productTypeFilter, selectedGroup]);
+  }, [products, selectedCourse, selectedYear, searchQuery, productTypeFilter]);
 
   // Fetch college stock for sub-admins OR super-admins viewing specific college
   const [collegeStockMap, setCollegeStockMap] = useState({});
@@ -608,7 +492,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
       setFormData({
         name: selectedProduct.name || '',
         description: selectedProduct.description || '',
-        group: selectedProduct.group || '',
+        gstPercent: Number(selectedProduct.gstPercent) || 0,
         price: selectedProduct.price || 0,
         stock: displayStockInfo.value || 0,
         remarks: selectedProduct.remarks || '',
@@ -638,8 +522,6 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
         setSelectedConfigCourseId('');
       }
 
-      setIsCreatingNewGroup(false);
-      setNewGroupInput('');
       setSetItemToAdd('');
       setExistingSyncMode('none');
       setImpactPreview(null);
@@ -655,7 +537,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
       setFormData({
         name: '',
         description: '',
-        group: '',
+        gstPercent: 0,
         price: '',
         stock: 0,
         remarks: '',
@@ -673,8 +555,6 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
       setStudentFilters({ course: '', year: '', branch: '' });
       setFetchedStudents([]);
       setError('');
-      setIsCreatingNewGroup(false);
-      setNewGroupInput('');
       setSetItemToAdd('');
       setExistingSyncMode('none');
       setImpactPreview(null);
@@ -1039,7 +919,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ...formData,
-            group: (formData.group || '').trim(),
+            gstPercent: formData.isSet ? 0 : (Number(formData.gstPercent) || 0),
             academicYears: formData.isSet ? (formData.academicYears || []) : [],
             forCourseId: formData.forCourseId || undefined,
             branchIds: formData.branchIds || [],
@@ -1069,7 +949,6 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
         }
 
         handleProductUpdate(updated);
-        fetchProductGroups();
         if (updated?.syncSummary?.affectedExistingTransactions) {
           const modeLabel = updated.syncSummary.syncMode === 'custom' ? 'customized' : 'normal';
           setStatusMsg(
@@ -1092,7 +971,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
           body: JSON.stringify({
             name: formData.name,
             description: formData.description || '',
-            group: (formData.group || '').trim(),
+            gstPercent: formData.isSet ? 0 : (Number(formData.gstPercent) || 0),
             price: formData.price || 0,
             stock: formData.stock || 0,
             remarks: formData.remarks || '',
@@ -1127,7 +1006,6 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
           fetchCollegeStock(activeCollegeId);
         }
         handleProductCreate(created);
-        fetchProductGroups();
         setShowAddProduct(false);
       } else {
         // Fallback: shouldn't happen, but log for debugging
@@ -1192,87 +1070,18 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
     }
   };
 
-  const handleApplyNewGroup = () => {
-    const trimmed = newGroupInput.trim();
-    if (trimmed) {
-      setFormData(prev => ({ ...prev, group: trimmed }));
-    }
-    setIsCreatingNewGroup(false);
-    setNewGroupInput('');
-  };
-
-  const renderGroupSelector = () => (
-    <div className="space-y-2">
-      {!isCreatingNewGroup ? (
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Tag size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-            <select
-              name="group"
-              value={formData.group || ''}
-              onChange={(e) => setFormData(prev => ({ ...prev, group: e.target.value }))}
-              className="w-full pl-9 pr-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white shadow-sm text-sm"
-            >
-              <option value="">No Group (Ungrouped)</option>
-              {existingGroups.map(grp => (
-                <option key={grp} value={grp}>{grp}</option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setNewGroupInput('');
-              setIsCreatingNewGroup(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 text-xs font-semibold whitespace-nowrap transition-colors"
-            title="Create a new product group"
-          >
-            <Plus size={14} />
-            New Group
-          </button>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Tag size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-500 pointer-events-none" />
-            <input
-              type="text"
-              value={newGroupInput}
-              onChange={(e) => setNewGroupInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleApplyNewGroup();
-                } else if (e.key === 'Escape') {
-                  setIsCreatingNewGroup(false);
-                  setNewGroupInput('');
-                }
-              }}
-              placeholder="e.g. Uniforms, Notebooks, Lab Manuals..."
-              autoFocus
-              className="w-full pl-9 pr-3 py-2 border border-blue-400 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={handleApplyNewGroup}
-            className="px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-xs font-semibold whitespace-nowrap"
-          >
-            Apply
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setIsCreatingNewGroup(false);
-              setNewGroupInput('');
-            }}
-            className="px-2.5 py-2 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 text-xs font-medium"
-          >
-            Cancel
-          </button>
-        </div>
-      )}
+  const renderGstInput = () => (
+    <div className="relative">
+      <input
+        type="number"
+        name="gstPercent"
+        value={formData.gstPercent ?? 0}
+        onChange={(e) => setFormData(prev => ({ ...prev, gstPercent: e.target.value }))}
+        min="0"
+        step="0.1"
+        placeholder="0"
+        className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white shadow-sm text-sm"
+      />
     </div>
   );
 
@@ -1506,7 +1315,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
             </div>
           </div>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           {/* Search */}
           <div className="relative">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
@@ -1558,22 +1367,6 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
               <option value="">All Product Types</option>
               <option value="single">Single Products</option>
               <option value="set">Set / Kit Products</option>
-            </select>
-          </div>
-
-          {/* Group Filter */}
-          <div className="relative">
-            <Tag className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={16} />
-            <select
-              className="w-full pl-9 pr-4 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent appearance-none bg-white"
-              value={selectedGroup}
-              onChange={(e) => setSelectedGroup(e.target.value)}
-            >
-              <option value="">All Groups</option>
-              <option value="ungrouped">Ungrouped</option>
-              {existingGroups.map(grp => (
-                <option key={grp} value={grp}>{grp}</option>
-              ))}
             </select>
           </div>
         </div>
@@ -1655,17 +1448,14 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
                 </div>
 
                 <div className="p-4 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-gray-500">Group</span>
-                    {product.group ? (
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border font-medium truncate max-w-[140px] ${getGroupBadgeClasses(product.group)}`}>
-                        <Tag size={11} />
-                        {product.group}
+                  {!product.isSet && (
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-gray-500">GST</span>
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full border font-medium ${Number(product.gstPercent) > 0 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-gray-50 text-gray-600 border-gray-200'}`}>
+                        {Number(product.gstPercent) || 0}%
                       </span>
-                    ) : (
-                      <span className="text-gray-400">Ungrouped</span>
-                    )}
-                  </div>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-gray-500">Course</span>
                     <span className="font-medium text-gray-900 truncate max-w-[120px] text-right">{product.forCourse || 'All'}</span>
@@ -1759,7 +1549,7 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
               <thead className="bg-gray-50">
                 <tr className="text-left text-xs font-semibold uppercase tracking-wider text-gray-500">
                   <th className="px-6 py-4">Product</th>
-                  <th className="px-6 py-4">Group</th>
+                  <th className="px-6 py-4">GST %</th>
                   <th className="px-6 py-4">Course</th>
                   <th className="px-6 py-4">Years</th>
                   <th className="px-6 py-4">Acad. year</th>
@@ -1788,10 +1578,9 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
                         </div>
                       </td>
                       <td className="px-6 py-4">
-                        {product.group ? (
-                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-medium whitespace-nowrap ${getGroupBadgeClasses(product.group)}`}>
-                            <Tag size={12} />
-                            {product.group}
+                        {!product.isSet ? (
+                          <span className={`inline-flex items-center px-2.5 py-1 rounded-full border text-xs font-medium whitespace-nowrap ${Number(product.gstPercent) > 0 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-gray-50 text-gray-600 border-gray-200'}`}>
+                            {Number(product.gstPercent) || 0}%
                           </span>
                         ) : (
                           <span className="text-xs text-gray-400">—</span>
@@ -1923,25 +1712,22 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
                     )}
                   </div>
 
-                  {/* Product Group */}
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Product Group
-                      <span className="text-gray-400 font-normal text-xs ml-2">(for monthly reporting)</span>
-                    </label>
-                    {isEditing ? (
-                      renderGroupSelector()
-                    ) : (
-                      selectedProduct.group ? (
-                        <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-medium ${getGroupBadgeClasses(selectedProduct.group)}`}>
-                          <Tag size={14} />
-                          {selectedProduct.group}
-                        </span>
+                  {/* GST % (Single Product Only) */}
+                  {!formData.isSet && (
+                    <div>
+                      <label className="block text-sm font-semibold text-gray-700 mb-2">
+                        GST %
+                        <span className="text-gray-400 font-normal text-xs ml-2">(Autofilled when adding stock)</span>
+                      </label>
+                      {isEditing ? (
+                        renderGstInput()
                       ) : (
-                        <p className="text-gray-500 bg-gray-50 p-2.5 rounded-lg text-sm">No group assigned</p>
-                      )
-                    )}
-                  </div>
+                        <span className={`inline-flex items-center px-3 py-1.5 rounded-lg border text-sm font-medium ${Number(selectedProduct.gstPercent) > 0 ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-gray-50 text-gray-600 border-gray-200'}`}>
+                          {Number(selectedProduct.gstPercent) || 0}%
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {/* Description */}
                   <div>
@@ -2823,13 +2609,15 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
                             placeholder="e.g. B.Tech 1st Year Starter Kit"
                           />
                         </div>
-                        <div>
-                          <label className="block text-sm font-semibold text-gray-700 mb-2">
-                            Product Group
-                            <span className="text-gray-400 font-normal text-xs ml-2">(Optional • for monthly reports)</span>
-                          </label>
-                          {renderGroupSelector()}
-                        </div>
+                        {!formData.isSet && (
+                          <div>
+                            <label className="block text-sm font-semibold text-gray-700 mb-2">
+                              GST %
+                              <span className="text-gray-400 font-normal text-xs ml-2">(e.g. 0 or 5)</span>
+                            </label>
+                            {renderGstInput()}
+                          </div>
+                        )}
                         <div>
                           <div className="flex items-center justify-between mb-2">
                             <label className="block text-sm font-semibold text-gray-700">Description</label>
@@ -3506,301 +3294,6 @@ const AddProduct = ({ itemCategories, addItemCategory, setItemCategories, curren
         </div>
       )}
 
-      {/* Manage Product Groups Modal */}
-      {showGroupModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center backdrop-blur-sm bg-black/35 p-4"
-          onClick={() => {
-            setShowGroupModal(false);
-            setEditingGroupName(null);
-            setEditingGroupNewName('');
-          }}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[85vh]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="bg-gradient-to-r from-teal-600 to-teal-700 text-white px-6 py-4 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <Tag size={20} />
-                <div>
-                  <h2 className="text-lg font-bold">Manage Product Groups</h2>
-                  <p className="text-xs text-teal-100">Create new groups or rename existing ones</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowGroupModal(false);
-                  setEditingGroupName(null);
-                  setEditingGroupNewName('');
-                }}
-                className="p-1.5 rounded-full hover:bg-white/20 transition-colors"
-                title="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Body */}
-            <div className="p-6 overflow-y-auto flex-1 space-y-5">
-              {groupModalError && (
-                <div className="bg-red-50 border border-red-200 text-red-700 px-3.5 py-2.5 rounded-lg text-xs font-medium">
-                  {groupModalError}
-                </div>
-              )}
-              {groupModalSuccess && (
-                <div className="bg-green-50 border border-green-200 text-green-700 px-3.5 py-2.5 rounded-lg text-xs font-medium">
-                  {groupModalSuccess}
-                </div>
-              )}
-
-              {/* Create New Group */}
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const trimmed = groupModalNewName.trim();
-                  if (!trimmed) {
-                    setGroupModalError('Please enter a group name');
-                    return;
-                  }
-                  setGroupModalSaving(true);
-                  setGroupModalError('');
-                  setGroupModalSuccess('');
-                  try {
-                    const res = await fetch(apiUrl('/api/products/groups'), {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ name: trimmed }),
-                    });
-                    const data = await res.json();
-                    if (!res.ok) throw new Error(data.message || 'Failed to create group');
-                    if (Array.isArray(data.groups)) setServerGroups(data.groups);
-                    setGroupModalNewName('');
-                    setGroupModalSuccess(`Group "${trimmed}" created successfully`);
-                  } catch (err) {
-                    setGroupModalError(err.message);
-                  } finally {
-                    setGroupModalSaving(false);
-                  }
-                }}
-                className="space-y-2"
-              >
-                <label className="block text-xs font-semibold uppercase tracking-wider text-gray-600">
-                  Create New Group
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={groupModalNewName}
-                    onChange={(e) => setGroupModalNewName(e.target.value)}
-                    placeholder="e.g. Uniforms, Notebooks, Lab Manuals..."
-                    className="flex-1 px-3.5 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-transparent"
-                  />
-                  <button
-                    type="submit"
-                    disabled={groupModalSaving || !groupModalNewName.trim()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
-                  >
-                    <Plus size={16} />
-                    Add Group
-                  </button>
-                </div>
-              </form>
-
-              {/* Available Groups List */}
-              <div>
-                <div className="flex items-center justify-between mb-2.5">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-600">
-                    Available Groups ({groupDetailsList.length})
-                  </h3>
-                </div>
-
-                {groupDetailsList.length === 0 ? (
-                  <div className="bg-gray-50 border border-dashed border-gray-300 rounded-xl p-6 text-center text-sm text-gray-500">
-                    No product groups created yet. Add your first group above.
-                  </div>
-                ) : (
-                  <div className="border border-gray-200 rounded-xl divide-y divide-gray-100 overflow-hidden">
-                    {groupDetailsList.map((grp) => {
-                      const isRowEditing = editingGroupName === grp.name;
-                      return (
-                        <div
-                          key={grp.name}
-                          className="px-4 py-3 flex items-center justify-between gap-3 bg-white hover:bg-gray-50/70 transition-colors"
-                        >
-                          {isRowEditing ? (
-                            <div className="flex items-center gap-2 flex-1">
-                              <input
-                                type="text"
-                                value={editingGroupNewName}
-                                onChange={(e) => setEditingGroupNewName(e.target.value)}
-                                onKeyDown={async (e) => {
-                                  if (e.key === 'Escape') {
-                                    setEditingGroupName(null);
-                                    setEditingGroupNewName('');
-                                  }
-                                }}
-                                autoFocus
-                                className="flex-1 px-3 py-1.5 text-sm border border-teal-400 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-transparent"
-                              />
-                              <button
-                                type="button"
-                                disabled={groupModalSaving || !editingGroupNewName.trim()}
-                                onClick={async () => {
-                                  const newTrimmed = editingGroupNewName.trim();
-                                  if (!newTrimmed) return;
-                                  if (newTrimmed === grp.name) {
-                                    setEditingGroupName(null);
-                                    return;
-                                  }
-                                  setGroupModalSaving(true);
-                                  setGroupModalError('');
-                                  setGroupModalSuccess('');
-                                  try {
-                                    const res = await fetch(apiUrl('/api/products/groups'), {
-                                      method: 'PUT',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify({ oldName: grp.name, newName: newTrimmed }),
-                                    });
-                                    const data = await res.json();
-                                    if (!res.ok) throw new Error(data.message || 'Failed to update group');
-                                    if (Array.isArray(data.groups)) setServerGroups(data.groups);
-                                    if (typeof setProducts === 'function') {
-                                      setProducts(prev =>
-                                        (prev || []).map(p =>
-                                          (p.group || '').trim().toLowerCase() === grp.name.toLowerCase()
-                                            ? { ...p, group: newTrimmed }
-                                            : p
-                                        )
-                                      );
-                                    }
-                                    if (selectedGroup && selectedGroup.toLowerCase() === grp.name.toLowerCase()) {
-                                      setSelectedGroup(newTrimmed);
-                                    }
-                                    setEditingGroupName(null);
-                                    setEditingGroupNewName('');
-                                    setGroupModalSuccess(`Renamed "${grp.name}" to "${newTrimmed}" (${data.productsUpdated || 0} products updated)`);
-                                  } catch (err) {
-                                    setGroupModalError(err.message);
-                                  } finally {
-                                    setGroupModalSaving(false);
-                                  }
-                                }}
-                                className="px-3 py-1.5 bg-teal-600 text-white rounded-lg hover:bg-teal-700 text-xs font-semibold disabled:opacity-50"
-                              >
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingGroupName(null);
-                                  setEditingGroupNewName('');
-                                }}
-                                className="px-2.5 py-1.5 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 text-xs font-medium"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <>
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-xs font-semibold truncate ${getGroupBadgeClasses(grp.name)}`}>
-                                  <Tag size={12} />
-                                  {grp.name}
-                                </span>
-                                <span className="text-xs text-gray-500 whitespace-nowrap">
-                                  {grp.productCount} product{grp.productCount === 1 ? '' : 's'}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingGroupName(grp.name);
-                                    setEditingGroupNewName(grp.name);
-                                    setGroupModalError('');
-                                    setGroupModalSuccess('');
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
-                                  title="Edit group name"
-                                >
-                                  <Edit size={13} />
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={groupModalSaving}
-                                  onClick={async () => {
-                                    const confirmMsg = grp.productCount > 0
-                                      ? `Delete group "${grp.name}"? ${grp.productCount} tagged product(s) will become ungrouped.`
-                                      : `Delete group "${grp.name}"?`;
-                                    if (!window.confirm(confirmMsg)) return;
-                                    setGroupModalSaving(true);
-                                    setGroupModalError('');
-                                    setGroupModalSuccess('');
-                                    try {
-                                      const res = await fetch(apiUrl('/api/products/groups'), {
-                                        method: 'DELETE',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ name: grp.name }),
-                                      });
-                                      const data = await res.json();
-                                      if (!res.ok) throw new Error(data.message || 'Failed to delete group');
-                                      if (Array.isArray(data.groups)) setServerGroups(data.groups);
-                                      if (typeof setProducts === 'function') {
-                                        setProducts(prev =>
-                                          (prev || []).map(p =>
-                                            (p.group || '').trim().toLowerCase() === grp.name.toLowerCase()
-                                              ? { ...p, group: '' }
-                                              : p
-                                          )
-                                        );
-                                      }
-                                      if (selectedGroup && selectedGroup.toLowerCase() === grp.name.toLowerCase()) {
-                                        setSelectedGroup('');
-                                      }
-                                      setGroupModalSuccess(`Deleted group "${grp.name}"`);
-                                    } catch (err) {
-                                      setGroupModalError(err.message);
-                                    } finally {
-                                      setGroupModalSaving(false);
-                                    }
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-colors"
-                                  title="Delete group"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="px-6 py-3.5 border-t border-gray-200 bg-gray-50 flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowGroupModal(false);
-                  setEditingGroupName(null);
-                  setEditingGroupNewName('');
-                }}
-                className="px-4 py-2 bg-gray-200 text-gray-800 rounded-lg hover:bg-gray-300 text-sm font-medium transition-colors"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

@@ -1,53 +1,8 @@
 const { Product } = require('../models/productModel');
 const { College } = require('../models/collegeModel');
 const { Transaction } = require('../models/transactionModel');
-const { Settings } = require('../models/settingsModel');
 const { getMySqlPool } = require('../config/mysql');
 const { normalizeStudentRow } = require('./sqlStudentController');
-
-const ensureProductGroupInSettings = async (groupName) => {
-  const trimmed = typeof groupName === 'string' ? groupName.trim() : '';
-  if (!trimmed) return;
-  let settings = await Settings.findOne();
-  if (!settings) {
-    settings = await Settings.create({ productGroups: [trimmed] });
-    return;
-  }
-  const existing = Array.isArray(settings.productGroups) ? settings.productGroups : [];
-  if (!existing.some((g) => g.trim().toLowerCase() === trimmed.toLowerCase())) {
-    settings.productGroups = [...existing, trimmed];
-    await settings.save();
-  }
-};
-
-const buildMergedGroupsList = async () => {
-  const [settings, productCounts] = await Promise.all([
-    Settings.findOne().lean(),
-    Product.aggregate([
-      { $match: { group: { $exists: true, $ne: '' } } },
-      { $group: { _id: '$group', count: { $sum: 1 } } },
-    ]),
-  ]);
-
-  const groupMap = new Map(); // lower -> { name, productCount }
-
-  const addOrMerge = (rawName, count = 0) => {
-    const trimmed = typeof rawName === 'string' ? rawName.trim() : '';
-    if (!trimmed) return;
-    const key = trimmed.toLowerCase();
-    if (groupMap.has(key)) {
-      const prev = groupMap.get(key);
-      prev.productCount += count;
-    } else {
-      groupMap.set(key, { name: trimmed, productCount: count });
-    }
-  };
-
-  (settings?.productGroups || []).forEach((g) => addOrMerge(g, 0));
-  (productCounts || []).forEach((item) => addOrMerge(item._id, item.count || 0));
-
-  return Array.from(groupMap.values()).sort((a, b) => a.name.localeCompare(b.name));
-};
 
 const resolveStudentNamesForProducts = async (products) => {
   if (!products) return products;
@@ -756,7 +711,7 @@ const createProduct = async (req, res) => {
     } catch (diagErr) {
       console.warn('Could not read Product schema year options:', diagErr);
     }
-    const { name, description, group, price, stock, imageUrl, forCourse, forCourseId, branch, branchIds, years, year, academicYears, remarks, isSet, setItems, lowStockThreshold, semesters, collegeId, applicabilityMode, applicableStudents } = req.body;
+    const { name, description, gstPercent, price, stock, imageUrl, forCourse, forCourseId, branch, branchIds, years, year, academicYears, remarks, isSet, setItems, lowStockThreshold, semesters, collegeId, applicabilityMode, applicableStudents } = req.body;
     // Handle years array - if years is provided, use it; otherwise fallback to year for backward compatibility
     let parsedYears = [];
     if (years && Array.isArray(years)) {
@@ -794,10 +749,14 @@ const createProduct = async (req, res) => {
       ? Math.max(0, Number(lowStockThreshold) || 0)
       : undefined;
 
+    const parsedGstPercent = gstPercent !== undefined && gstPercent !== null && gstPercent !== ''
+      ? Math.max(0, Number(gstPercent) || 0)
+      : 0;
+
     const product = new Product({
       name,
       description: description || '', // Description is optional, can be added later
-      group: typeof group === 'string' ? group.trim() : '',
+      gstPercent: parsedGstPercent,
       price: parsedPrice,
       category: 'Other', // Default category since we're removing it from form
       stock: parsedStock,
@@ -823,9 +782,6 @@ const createProduct = async (req, res) => {
     });
 
     const createdProduct = await product.save();
-    if (createdProduct.group) {
-      await ensureProductGroupInSettings(createdProduct.group);
-    }
 
     // If collegeId is provided and there's initial stock, add it to the college
     if (collegeId && parsedStock > 0) {
@@ -856,7 +812,6 @@ const getProducts = async (req, res) => {
     const filter = {};
     // optional query param: ?course=b.tech to fetch products only for that course
     if (req.query.course) filter.forCourse = req.query.course;
-    if (req.query.group) filter.group = String(req.query.group).trim();
     if (req.query.year) {
       const py = Number(req.query.year);
       if (!isNaN(py)) {
@@ -909,7 +864,7 @@ const updateProduct = async (req, res) => {
     // Track old name for updating transactions if name changes
     const oldName = product.name;
 
-    const { name, description, group, price, stock, imageUrl, forCourse, forCourseId, branch, branchIds, years, year, academicYears, remarks, isSet, setItems, lowStockThreshold, semesters, applicabilityMode, applicableStudents, affectExistingTransactions, existingSyncMode } = req.body;
+    const { name, description, gstPercent, price, stock, imageUrl, forCourse, forCourseId, branch, branchIds, years, year, academicYears, remarks, isSet, setItems, lowStockThreshold, semesters, applicabilityMode, applicableStudents, affectExistingTransactions, existingSyncMode } = req.body;
     // Handle years array - if years is provided, use it; otherwise fallback to year for backward compatibility
     let parsedYears = undefined;
     if (years !== undefined && Array.isArray(years)) {
@@ -959,8 +914,8 @@ const updateProduct = async (req, res) => {
 
     product.name = name ?? product.name;
     product.description = description ?? product.description;
-    if (group !== undefined) {
-      product.group = typeof group === 'string' ? group.trim() : '';
+    if (gstPercent !== undefined) {
+      product.gstPercent = gstPercent !== null && gstPercent !== '' ? Math.max(0, Number(gstPercent) || 0) : 0;
     }
     product.price = newPrice;
     // If collegeId is provided, we update college stock instead of global stock
@@ -1128,9 +1083,6 @@ const updateProduct = async (req, res) => {
     }
 
     const responsePayload = updated.toObject ? updated.toObject() : updated;
-    if (updated.group) {
-      await ensureProductGroupInSettings(updated.group);
-    }
     if (syncSummary) {
       responsePayload.syncSummary = syncSummary;
     }
@@ -1164,135 +1116,6 @@ const deleteProduct = async (req, res) => {
   }
 };
 
-/**
- * @desc    Get all product groups (merged from Settings + existing products)
- * @route   GET /api/products/groups
- * @access  Public
- */
-const getProductGroups = async (req, res) => {
-  try {
-    const groups = await buildMergedGroupsList();
-    res.status(200).json(groups);
-  } catch (error) {
-    res.status(500).json({ message: 'Error fetching product groups', error: error.message });
-  }
-};
-
-/**
- * @desc    Create a new product group
- * @route   POST /api/products/groups
- * @access  Public
- */
-const createProductGroup = async (req, res) => {
-  try {
-    const rawName = req.body?.name;
-    const name = typeof rawName === 'string' ? rawName.trim() : '';
-    if (!name) {
-      return res.status(400).json({ message: 'Group name is required' });
-    }
-
-    const existingGroups = await buildMergedGroupsList();
-    if (existingGroups.some((g) => g.name.toLowerCase() === name.toLowerCase())) {
-      return res.status(400).json({ message: `Group "${name}" already exists` });
-    }
-
-    await ensureProductGroupInSettings(name);
-    const groups = await buildMergedGroupsList();
-    res.status(201).json({ message: 'Product group created', group: name, groups });
-  } catch (error) {
-    res.status(500).json({ message: 'Error creating product group', error: error.message });
-  }
-};
-
-/**
- * @desc    Rename an existing product group and update all tagged products
- * @route   PUT /api/products/groups
- * @access  Public
- */
-const updateProductGroup = async (req, res) => {
-  try {
-    const oldName = typeof req.body?.oldName === 'string' ? req.body.oldName.trim() : '';
-    const newName = typeof req.body?.newName === 'string' ? req.body.newName.trim() : '';
-
-    if (!oldName || !newName) {
-      return res.status(400).json({ message: 'Both oldName and newName are required' });
-    }
-
-    const existingGroups = await buildMergedGroupsList();
-    const conflict = existingGroups.find(
-      (g) => g.name.toLowerCase() === newName.toLowerCase() && g.name.toLowerCase() !== oldName.toLowerCase()
-    );
-    if (conflict) {
-      return res.status(400).json({ message: `Group "${conflict.name}" already exists` });
-    }
-
-    const escapedOld = oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const updateRes = await Product.updateMany(
-      { group: new RegExp(`^${escapedOld}$`, 'i') },
-      { $set: { group: newName } }
-    );
-
-    let settings = await Settings.findOne();
-    if (!settings) {
-      settings = await Settings.create({ productGroups: [newName] });
-    } else {
-      const current = Array.isArray(settings.productGroups) ? settings.productGroups : [];
-      const filtered = current.filter((g) => g.trim().toLowerCase() !== oldName.toLowerCase());
-      if (!filtered.some((g) => g.trim().toLowerCase() === newName.toLowerCase())) {
-        filtered.push(newName);
-      }
-      settings.productGroups = filtered;
-      await settings.save();
-    }
-
-    const groups = await buildMergedGroupsList();
-    res.status(200).json({
-      message: 'Product group updated',
-      oldName,
-      newName,
-      productsUpdated: updateRes.modifiedCount || 0,
-      groups,
-    });
-  } catch (error) {
-    res.status(500).json({ message: 'Error updating product group', error: error.message });
-  }
-};
-
-/**
- * @desc    Delete a product group and untag products if any
- * @route   DELETE /api/products/groups
- * @access  Public
- */
-const deleteProductGroup = async (req, res) => {
-  try {
-    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : (typeof req.query?.name === 'string' ? req.query.name.trim() : '');
-    if (!name) {
-      return res.status(400).json({ message: 'Group name is required' });
-    }
-
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const updateRes = await Product.updateMany(
-      { group: new RegExp(`^${escaped}$`, 'i') },
-      { $set: { group: '' } }
-    );
-
-    const settings = await Settings.findOne();
-    if (settings && Array.isArray(settings.productGroups)) {
-      settings.productGroups = settings.productGroups.filter((g) => g.trim().toLowerCase() !== name.toLowerCase());
-      await settings.save();
-    }
-
-    const groups = await buildMergedGroupsList();
-    res.status(200).json({
-      message: 'Product group deleted',
-      productsUntagged: updateRes.modifiedCount || 0,
-      groups,
-    });
-  } catch (error) {
-    res.status(500).json({ message: 'Error deleting product group', error: error.message });
-  }
-};
-
 module.exports = {
   createProduct,
   getProducts,
@@ -1300,8 +1123,4 @@ module.exports = {
   previewProductImpact,
   updateProduct,
   deleteProduct,
-  getProductGroups,
-  createProductGroup,
-  updateProductGroup,
-  deleteProductGroup,
 };

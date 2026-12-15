@@ -25,12 +25,11 @@ const productSchema = new mongoose.Schema(
       required: [true, 'Please specify a category'],
       enum: ['Notebooks', 'Pens', 'Art Supplies', 'Electronics', 'Other'],
     },
-    // Optional product group tag for grouping & monthly reporting (e.g., Uniforms, Lab Manuals, Notebooks)
-    group: {
-      type: String,
-      trim: true,
-      default: '',
-      index: true,
+    // GST percentage for the product (e.g., 0, 5, 12, 18)
+    gstPercent: {
+      type: Number,
+      default: 0,
+      min: [0, 'GST cannot be negative'],
     },
     // Which course this product belongs to (e.g., b.tech, diploma, degree). If blank, it's global
     forCourse: {

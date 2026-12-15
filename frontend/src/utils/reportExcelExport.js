@@ -239,7 +239,7 @@ export const exportDailyBreakdownReportExcel = async ({
   report,
   formatCurrency,
   getProductPrice,
-  getProductGroup = () => '',
+  getProductGst = () => 0,
   warehouseName = '',
   paymentFilter = 'all',
   withCounts = true, // Default to true for backward compatibility
@@ -253,28 +253,22 @@ export const exportDailyBreakdownReportExcel = async ({
     dailyTotals,
     dailyTotalsCash,
     dailyTotalsOnline,
-    dailyRevenue,
     dailyTransferRevenue,
     monthName,
     dateRangeText,
   } = report;
 
-  // Sort items by Group first (ungrouped last), then by Item Name
-  const sortedByGroupItems = [...items].sort((a, b) => {
-    const gA = (getProductGroup(a) || '').trim();
-    const gB = (getProductGroup(b) || '').trim();
-    if (!gA && gB) return 1;
-    if (gA && !gB) return -1;
-    const gCmp = gA.localeCompare(gB, undefined, { sensitivity: 'base' });
-    if (gCmp !== 0) return gCmp;
-    return a.localeCompare(b, undefined, { sensitivity: 'base' });
-  });
+  // Sort items alphabetically by Item Name
+  const sortedItems = [...items].sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' })
+  );
 
-  // Columns: S.No (1), Item Name (2), Price (3), Group (4), Days (5..4+days.length), TOTAL, TOTAL AMOUNT, GROUP OVERALL SALE
-  const totalCols = 4 + days.length + 3;
-  const totalColIdx = totalCols - 2;
-  const totalAmountColIdx = totalCols - 1;
-  const groupTotalColIdx = totalCols;
+  // Columns: S.No (1), Item Name (2), Price (3), GST % (4), Days (5..4+days.length), TOTAL, BASE PRICE, GST, TOTAL AMOUNT
+  const totalCols = 4 + days.length + 4;
+  const totalColIdx = totalCols - 3;
+  const basePriceColIdx = totalCols - 2;
+  const gstAmountColIdx = totalCols - 1;
+  const totalAmountColIdx = totalCols;
 
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Daily Breakdown');
@@ -282,13 +276,14 @@ export const exportDailyBreakdownReportExcel = async ({
   sheet.getColumn(1).width = 8;
   sheet.getColumn(2).width = 34;
   sheet.getColumn(3).width = 14;
-  sheet.getColumn(4).width = 22;
+  sheet.getColumn(4).width = 11;
   days.forEach((_, index) => {
     sheet.getColumn(5 + index).width = 12;
   });
-  sheet.getColumn(totalColIdx).width = 16;
+  sheet.getColumn(totalColIdx).width = 14;
+  sheet.getColumn(basePriceColIdx).width = 16;
+  sheet.getColumn(gstAmountColIdx).width = 14;
   sheet.getColumn(totalAmountColIdx).width = 18;
-  sheet.getColumn(groupTotalColIdx).width = 20;
 
   let rowNum = 1;
 
@@ -312,14 +307,15 @@ export const exportDailyBreakdownReportExcel = async ({
   rowNum += 2;
 
   const headerRow = sheet.getRow(rowNum);
-  headerRow.values = ['S.No', 'Item Name', 'Price', 'Group', ...days.map((d) => d.name.toUpperCase()), 'TOTAL', 'TOTAL AMOUNT', 'GROUP OVERALL SALE'];
+  headerRow.values = ['S.No', 'Item Name', 'Price', 'GST %', ...days.map((d) => d.name.toUpperCase()), 'TOTAL', 'BASE PRICE', 'GST', 'TOTAL AMOUNT'];
   styleHeaderRow(headerRow, totalCols);
   headerRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
   headerRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
   headerRow.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
-  headerRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'left' };
+  headerRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'center' };
+  headerRow.getCell(basePriceColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+  headerRow.getCell(gstAmountColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
   headerRow.getCell(totalAmountColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
-  headerRow.getCell(groupTotalColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
   const headerRowNum = rowNum;
   rowNum += 1;
 
@@ -330,7 +326,7 @@ export const exportDailyBreakdownReportExcel = async ({
   let incomeTotal = 0;
   days.forEach((day, index) => {
     let dayRevenue = 0;
-    sortedByGroupItems.forEach((itemName) => {
+    sortedItems.forEach((itemName) => {
       const price = getProductPrice(itemName) || 0;
       const qtyMap =
         paymentFilter === 'cash'
@@ -349,12 +345,11 @@ export const exportDailyBreakdownReportExcel = async ({
   const incomeTotalCell = incomeRow.getCell(totalColIdx);
   incomeTotalCell.value = formatCurrency(incomeTotal);
   styleCurrencyCell(incomeTotalCell, COLORS.incomeTotalFill, COLORS.incomeFont);
-  const incomeAmountCell = incomeRow.getCell(totalAmountColIdx);
-  incomeAmountCell.value = '';
-  styleCurrencyCell(incomeAmountCell, COLORS.incomeTotalFill, COLORS.incomeFont);
-  const incomeGroupCell = incomeRow.getCell(groupTotalColIdx);
-  incomeGroupCell.value = '';
-  styleCurrencyCell(incomeGroupCell, COLORS.incomeTotalFill, COLORS.incomeFont);
+  [basePriceColIdx, gstAmountColIdx, totalAmountColIdx].forEach((colIdx) => {
+    const c = incomeRow.getCell(colIdx);
+    c.value = '';
+    styleCurrencyCell(c, COLORS.incomeTotalFill, COLORS.incomeFont);
+  });
   rowNum += 1;
 
   const transferRow = sheet.getRow(rowNum);
@@ -373,48 +368,50 @@ export const exportDailyBreakdownReportExcel = async ({
   const transferTotalCell = transferRow.getCell(totalColIdx);
   transferTotalCell.value = formatCurrency(transferTotal);
   styleCurrencyCell(transferTotalCell, COLORS.transferTotalFill, COLORS.transferFont);
-  const transferAmountCell = transferRow.getCell(totalAmountColIdx);
-  transferAmountCell.value = '';
-  styleCurrencyCell(transferAmountCell, COLORS.transferTotalFill, COLORS.transferFont);
-  const transferGroupCell = transferRow.getCell(groupTotalColIdx);
-  transferGroupCell.value = '';
-  styleCurrencyCell(transferGroupCell, COLORS.transferTotalFill, COLORS.transferFont);
+  [basePriceColIdx, gstAmountColIdx, totalAmountColIdx].forEach((colIdx) => {
+    const c = transferRow.getCell(colIdx);
+    c.value = '';
+    styleCurrencyCell(c, COLORS.transferTotalFill, COLORS.transferFont);
+  });
   rowNum += 1;
 
-  const groupRuns = [];
-  let currentRun = null;
+  let grandBasePrice = 0;
+  let grandGstAmount = 0;
   let grandTotalAmount = 0;
+  const gstSlabMap = new Map();
 
-  sortedByGroupItems.forEach((itemName, itemIndex) => {
+  sortedItems.forEach((itemName, itemIndex) => {
     const itemSales = itemDailySales.get(itemName) || new Map();
     const itemSalesCash = itemDailySalesCash?.get(itemName) || new Map();
     const itemSalesOnline = itemDailySalesOnline?.get(itemName) || new Map();
     const currentPrice = getProductPrice(itemName);
-    const rawGroup = (getProductGroup(itemName) || '').trim();
-    const groupDisplay = rawGroup || 'Ungrouped';
-    const groupKey = rawGroup.toLowerCase();
+    const gstRate = Number(getProductGst(itemName)) || 0;
 
     const rowTotal = Array.from(itemSales.values()).reduce((sum, qty) => sum + qty, 0);
     const rowCashTotal = Array.from(itemSalesCash.values()).reduce((sum, qty) => sum + qty, 0);
     const rowOnlineTotal = Array.from(itemSalesOnline.values()).reduce((sum, qty) => sum + qty, 0);
     const displayRowTotal = paymentFilter === 'cash' ? rowCashTotal : (paymentFilter === 'online' ? rowOnlineTotal : rowTotal);
-    const rowAmount = displayRowTotal * (currentPrice || 0);
+    const rowAmount = Math.round(displayRowTotal * (currentPrice || 0) * 100) / 100;
+    const rowBasePrice = gstRate > 0 ? Math.round((rowAmount * 100 / (100 + gstRate)) * 100) / 100 : rowAmount;
+    const rowGstAmount = Math.round((rowAmount - rowBasePrice) * 100) / 100;
+
+    grandBasePrice += rowBasePrice;
+    grandGstAmount += rowGstAmount;
     grandTotalAmount += rowAmount;
 
-    if (!currentRun || currentRun.groupKey !== groupKey) {
-      currentRun = {
-        groupKey,
-        groupDisplay,
-        startRow: rowNum,
-        endRow: rowNum,
-        sumQty: 0,
-        sumAmount: 0,
-      };
-      groupRuns.push(currentRun);
+    if (!gstSlabMap.has(gstRate)) {
+      gstSlabMap.set(gstRate, {
+        gstRate,
+        label: gstRate === 0 ? '0% GST (Exempted)' : `${gstRate}% GST`,
+        basePrice: 0,
+        gstAmount: 0,
+        totalAmount: 0,
+      });
     }
-    currentRun.endRow = rowNum;
-    currentRun.sumQty += displayRowTotal;
-    currentRun.sumAmount += rowAmount;
+    const slabEntry = gstSlabMap.get(gstRate);
+    slabEntry.basePrice += rowBasePrice;
+    slabEntry.gstAmount += rowGstAmount;
+    slabEntry.totalAmount += rowAmount;
 
     const itemRow = sheet.getRow(rowNum);
     const rowFill = itemIndex % 2 === 0 ? COLORS.evenRowFill : COLORS.oddRowFill;
@@ -442,11 +439,13 @@ export const exportDailyBreakdownReportExcel = async ({
     priceCell.alignment = { vertical: 'middle', horizontal: 'right' };
     applyBorder(priceCell);
 
-    itemRow.getCell(4).value = groupDisplay;
-    itemRow.getCell(4).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
-    itemRow.getCell(4).font = { size: 10, bold: Boolean(rawGroup), color: { argb: rawGroup ? 'FF0F766E' : COLORS.mutedFont } };
-    itemRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'left' };
-    applyBorder(itemRow.getCell(4));
+    const gstPctCell = itemRow.getCell(4);
+    gstPctCell.value = gstRate;
+    gstPctCell.numFmt = '0"%"';
+    gstPctCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
+    gstPctCell.font = { size: 10, bold: gstRate > 0, color: { argb: gstRate > 0 ? 'FFB45309' : COLORS.mutedFont } };
+    gstPctCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    applyBorder(gstPctCell);
 
     days.forEach((day, index) => {
       const qty = itemSales.get(day.key) || 0;
@@ -460,47 +459,22 @@ export const exportDailyBreakdownReportExcel = async ({
     const totalCell = itemRow.getCell(totalColIdx);
     styleQtyCellWithBreakdown(totalCell, COLORS.totalColFill, displayRowTotal, paymentFilter === 'all' ? rowCashTotal : 0, paymentFilter === 'all' ? rowOnlineTotal : 0, true, withCounts);
 
-    const totalAmountCell = itemRow.getCell(totalAmountColIdx);
-    totalAmountCell.value = rowAmount > 0 ? Number(rowAmount) : '-';
-    if (rowAmount > 0) {
-      totalAmountCell.numFmt = '#,##0.00';
-    }
-    totalAmountCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.totalColFill } };
-    totalAmountCell.font = { bold: true, size: 11, color: { argb: rowAmount > 0 ? COLORS.bodyFont : COLORS.mutedFont } };
-    totalAmountCell.alignment = { vertical: 'middle', horizontal: 'right' };
-    applyBorder(totalAmountCell);
-
-    // Apply border to groupTotal cell before merging
-    applyBorder(itemRow.getCell(groupTotalColIdx));
-    rowNum += 1;
-  });
-
-  // Merge and style Group Total cells for each group block
-  groupRuns.forEach((run, runIdx) => {
-    if (run.endRow > run.startRow) {
-      sheet.mergeCells(run.startRow, groupTotalColIdx, run.endRow, groupTotalColIdx);
-    }
-    const groupCell = sheet.getCell(run.startRow, groupTotalColIdx);
-    const boxFill = runIdx % 2 === 0 ? 'FFF0FDFA' : 'FFE6FFFA';
-    groupCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: boxFill } };
-    groupCell.font = {
-      bold: true,
-      size: 11,
-      color: { argb: run.sumAmount > 0 ? 'FF0F766E' : COLORS.mutedFont },
+    const styleAmountCell = (cell, val, isBold = false) => {
+      cell.value = val > 0 ? Number(val) : (val === 0 && rowAmount > 0 ? 0 : '-');
+      if (typeof cell.value === 'number') {
+        cell.numFmt = '#,##0.00';
+      }
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.totalColFill } };
+      cell.font = { bold: isBold, size: 11, color: { argb: val > 0 ? COLORS.bodyFont : COLORS.mutedFont } };
+      cell.alignment = { vertical: 'middle', horizontal: 'right' };
+      applyBorder(cell);
     };
-    groupCell.alignment = { vertical: 'middle', horizontal: 'right' };
 
-    groupCell.value = run.sumAmount > 0 ? formatCurrency(run.sumAmount) : '-';
+    styleAmountCell(itemRow.getCell(basePriceColIdx), rowBasePrice, false);
+    styleAmountCell(itemRow.getCell(gstAmountColIdx), rowGstAmount, false);
+    styleAmountCell(itemRow.getCell(totalAmountColIdx), rowAmount, true);
 
-    for (let r = run.startRow; r <= run.endRow; r += 1) {
-      const c = sheet.getCell(r, groupTotalColIdx);
-      c.border = {
-        top: r === run.startRow ? { style: 'thin', color: { argb: 'FF99F6E4' } } : undefined,
-        bottom: r === run.endRow ? { style: 'thin', color: { argb: 'FF99F6E4' } } : undefined,
-        left: { style: 'thin', color: { argb: 'FF99F6E4' } },
-        right: { style: 'thin', color: { argb: 'FF99F6E4' } },
-      };
-    }
+    rowNum += 1;
   });
 
   const grandTotalRow = sheet.getRow(rowNum);
@@ -524,171 +498,107 @@ export const exportDailyBreakdownReportExcel = async ({
   const grandTotalCell = grandTotalRow.getCell(totalColIdx);
   styleQtyCellWithBreakdown(grandTotalCell, COLORS.grandTotalColFill, displayGrandTotal, paymentFilter === 'all' ? grandCashTotal : 0, paymentFilter === 'all' ? grandOnlineTotal : 0, true, withCounts);
 
-  const grandAmountCell = grandTotalRow.getCell(totalAmountColIdx);
-  grandAmountCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.grandTotalColFill } };
-  grandAmountCell.font = { bold: true, size: 11, color: { argb: grandTotalAmount > 0 ? COLORS.bodyFont : COLORS.mutedFont } };
-  grandAmountCell.alignment = { vertical: 'middle', horizontal: 'right' };
-  grandAmountCell.value = grandTotalAmount > 0 ? Number(grandTotalAmount) : '-';
-  if (grandTotalAmount > 0) {
-    grandAmountCell.numFmt = '#,##0.00';
-  }
-  applyBorder(grandAmountCell);
+  const styleGrandAmountCell = (colIdx, val) => {
+    const cell = grandTotalRow.getCell(colIdx);
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.grandTotalColFill } };
+    cell.font = { bold: true, size: 11, color: { argb: val > 0 ? COLORS.bodyFont : COLORS.mutedFont } };
+    cell.alignment = { vertical: 'middle', horizontal: 'right' };
+    cell.value = val > 0 ? Number(val) : (grandTotalAmount > 0 ? 0 : '-');
+    if (typeof cell.value === 'number') {
+      cell.numFmt = '#,##0.00';
+    }
+    applyBorder(cell);
+  };
 
-  const grandGroupTotalCell = grandTotalRow.getCell(groupTotalColIdx);
-  grandGroupTotalCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.grandTotalColFill } };
-  grandGroupTotalCell.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
-  grandGroupTotalCell.alignment = { vertical: 'middle', horizontal: 'right' };
-  grandGroupTotalCell.value = grandTotalAmount > 0 ? formatCurrency(grandTotalAmount) : '-';
-  applyBorder(grandGroupTotalCell);
+  styleGrandAmountCell(basePriceColIdx, Math.round(grandBasePrice * 100) / 100);
+  styleGrandAmountCell(gstAmountColIdx, Math.round(grandGstAmount * 100) / 100);
+  styleGrandAmountCell(totalAmountColIdx, Math.round(grandTotalAmount * 100) / 100);
 
   sheet.views = [{ state: 'frozen', ySplit: headerRowNum, activeCell: 'A1' }];
 
   // ==========================================
   // SHEET 2: GST Calculation
   // ==========================================
-  const colToLetter = (col) => {
-    let temp = col;
-    let letter = '';
-    while (temp > 0) {
-      const rem = (temp - 1) % 26;
-      letter = String.fromCharCode(65 + rem) + letter;
-      temp = Math.floor((temp - 1) / 26);
-    }
-    return letter;
-  };
-
-  // Aggregate Cash & Online sales amounts per group in the same order as Sheet 1
-  const gstGroupMap = new Map();
-  sortedByGroupItems.forEach((itemName) => {
-    const itemSalesCash = itemDailySalesCash?.get(itemName) || new Map();
-    const itemSalesOnline = itemDailySalesOnline?.get(itemName) || new Map();
-    const currentPrice = getProductPrice(itemName) || 0;
-    const rawGroup = (getProductGroup(itemName) || '').trim();
-    const groupDisplay = rawGroup || 'Ungrouped';
-    const groupKey = rawGroup.toLowerCase();
-
-    const rowCashQty = Array.from(itemSalesCash.values()).reduce((sum, q) => sum + q, 0);
-    const rowOnlineQty = Array.from(itemSalesOnline.values()).reduce((sum, q) => sum + q, 0);
-    const cashAmt = rowCashQty * currentPrice;
-    const onlineAmt = rowOnlineQty * currentPrice;
-
-    if (!gstGroupMap.has(groupKey)) {
-      gstGroupMap.set(groupKey, {
-        name: groupDisplay,
-        cashAmount: 0,
-        onlineAmount: 0,
-      });
-    }
-    const entry = gstGroupMap.get(groupKey);
-    entry.cashAmount += cashAmt;
-    entry.onlineAmount += onlineAmt;
-  });
-
-  const gstGroups = Array.from(gstGroupMap.values());
-  if (gstGroups.length === 0) {
-    gstGroups.push({ name: 'All Items', cashAmount: 0, onlineAmount: 0 });
-  }
-
-  const gstTotalCols = 1 + gstGroups.length + 1;
-  const gstTotalColIdx = gstTotalCols;
-  const firstGrpColLetter = colToLetter(2);
-  const lastGrpColLetter = colToLetter(1 + gstGroups.length);
-
+  const gstSlabs = Array.from(gstSlabMap.values()).sort((a, b) => a.gstRate - b.gstRate);
   const gstSheet = workbook.addWorksheet('GST Calculation');
   gstSheet.getColumn(1).width = 30;
-  gstGroups.forEach((_, idx) => {
-    gstSheet.getColumn(2 + idx).width = 22;
-  });
-  gstSheet.getColumn(gstTotalColIdx).width = 22;
+  gstSheet.getColumn(2).width = 22;
+  gstSheet.getColumn(3).width = 20;
+  gstSheet.getColumn(4).width = 22;
 
   let gstRowNum = 1;
 
-  gstSheet.mergeCells(gstRowNum, 1, gstRowNum, gstTotalCols);
+  gstSheet.mergeCells(gstRowNum, 1, gstRowNum, 4);
+  const gstTitleRow = gstSheet.getRow(gstRowNum);
+  gstTitleRow.height = 28;
   const gstTitleCell = gstSheet.getCell(gstRowNum, 1);
-  gstTitleCell.value = warehouseName
-    ? `GST Calculation${filterTitle} - ${monthName}${dateRangeSuffix} (${warehouseName})`
-    : `GST Calculation${filterTitle} - ${monthName}${dateRangeSuffix}`;
+  gstTitleCell.value = `GST Calculation for the month of ${monthName}`;
   gstTitleCell.font = { bold: true, size: 14, color: { argb: COLORS.bodyFont } };
+  gstTitleCell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
   gstRowNum += 1;
 
-  gstSheet.mergeCells(gstRowNum, 1, gstRowNum, gstTotalCols);
-  const gstSubtitleCell = gstSheet.getCell(gstRowNum, 1);
-  gstSubtitleCell.value = `Group-wise Sales Summary & Inclusive GST @ 5%${filterDesc}`;
-  gstSubtitleCell.font = { size: 10, color: { argb: 'FF6B7280' } };
-  gstRowNum += 2;
+  if (warehouseName || dateRangeText) {
+    gstSheet.mergeCells(gstRowNum, 1, gstRowNum, 4);
+    const gstSubRow = gstSheet.getRow(gstRowNum);
+    gstSubRow.height = 20;
+    const gstSubCell = gstSheet.getCell(gstRowNum, 1);
+    const subParts = [];
+    if (warehouseName) subParts.push(warehouseName);
+    if (dateRangeText) subParts.push(dateRangeText);
+    gstSubCell.value = subParts.join(' • ');
+    gstSubCell.font = { size: 10, color: { argb: 'FF6B7280' } };
+    gstSubCell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    gstRowNum += 1;
+  }
 
-  // Tax Status Toggle Row (defaults to Taxable for all groups; editable dropdown in Excel)
-  const taxStatusRowNum = gstRowNum;
-  const taxStatusRow = gstSheet.getRow(taxStatusRowNum);
-  taxStatusRow.height = 22;
-  taxStatusRow.getCell(1).value = 'Tax Status';
-  taxStatusRow.getCell(1).font = { bold: true, size: 10, color: { argb: 'FF0F766E' } };
-  taxStatusRow.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDFA' } };
-  taxStatusRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
-  applyBorder(taxStatusRow.getCell(1));
-
-  gstGroups.forEach((_, idx) => {
-    const cell = taxStatusRow.getCell(2 + idx);
-    cell.value = 'Taxable';
-    cell.font = { bold: true, size: 10, color: { argb: 'FF0F766E' } };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDFA' } };
-    cell.alignment = { vertical: 'middle', horizontal: 'center' };
-    cell.dataValidation = {
-      type: 'list',
-      allowBlank: false,
-      formulae: ['"Taxable,Exempted"'],
-    };
-    applyBorder(cell);
-  });
-  const taxStatusTotalCell = taxStatusRow.getCell(gstTotalColIdx);
-  taxStatusTotalCell.value = '';
-  taxStatusTotalCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF0FDFA' } };
-  applyBorder(taxStatusTotalCell);
   gstRowNum += 1;
 
-  // Group Header Row
   const gstHeaderRow = gstSheet.getRow(gstRowNum);
-  gstHeaderRow.values = ['Payment Mode', ...gstGroups.map((g) => g.name), 'Total'];
-  styleHeaderRow(gstHeaderRow, gstTotalCols);
-  gstHeaderRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
-  gstGroups.forEach((_, idx) => {
-    gstHeaderRow.getCell(2 + idx).alignment = { vertical: 'middle', horizontal: 'right' };
-  });
-  gstHeaderRow.getCell(gstTotalColIdx).alignment = { vertical: 'middle', horizontal: 'right' };
+  gstHeaderRow.height = 28;
+  gstHeaderRow.values = ['GST Slab', 'Base Price', 'GST', 'Total Amount'];
+  styleHeaderRow(gstHeaderRow, 4);
+  gstHeaderRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  gstHeaderRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+  gstHeaderRow.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
+  gstHeaderRow.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
+  const gstHeaderRowNum = gstRowNum;
   gstRowNum += 1;
 
-  const firstPaymentRowNum = gstRowNum;
-  let totalCashRowSum = 0;
-  let totalOnlineRowSum = 0;
-
-  const addPaymentModeRow = (label, getGroupAmount, rowFill) => {
+  const firstSlabRowNum = gstRowNum;
+  gstSlabs.forEach((slab, idx) => {
     const row = gstSheet.getRow(gstRowNum);
-    row.height = 24;
-    const labelCell = row.getCell(1);
-    labelCell.value = label;
-    labelCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
-    labelCell.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
-    labelCell.alignment = { vertical: 'middle', horizontal: 'left' };
-    applyBorder(labelCell);
+    const rowFill = idx % 2 === 0 ? COLORS.evenRowFill : COLORS.oddRowFill;
+    row.height = 26;
 
-    let rowSum = 0;
-    gstGroups.forEach((grp, idx) => {
-      const amt = Number(getGroupAmount(grp) || 0);
-      rowSum += amt;
-      const cell = row.getCell(2 + idx);
-      cell.value = amt;
-      cell.numFmt = '#,##0.00';
-      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
-      cell.font = { size: 11, color: { argb: amt > 0 ? COLORS.bodyFont : COLORS.mutedFont } };
-      cell.alignment = { vertical: 'middle', horizontal: 'right' };
-      applyBorder(cell);
-    });
+    const slabCell = row.getCell(1);
+    slabCell.value = slab.label;
+    slabCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
+    slabCell.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
+    slabCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+    applyBorder(slabCell);
 
-    const totalCell = row.getCell(gstTotalColIdx);
-    totalCell.value = {
-      formula: `SUM(${firstGrpColLetter}${gstRowNum}:${lastGrpColLetter}${gstRowNum})`,
-      result: rowSum,
-    };
+    const baseVal = Math.round(slab.basePrice * 100) / 100;
+    const gstVal = Math.round(slab.gstAmount * 100) / 100;
+    const totalVal = Math.round(slab.totalAmount * 100) / 100;
+
+    const baseCell = row.getCell(2);
+    baseCell.value = baseVal;
+    baseCell.numFmt = '#,##0.00';
+    baseCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
+    baseCell.font = { size: 11, color: { argb: COLORS.bodyFont } };
+    baseCell.alignment = { vertical: 'middle', horizontal: 'right' };
+    applyBorder(baseCell);
+
+    const gstCell = row.getCell(3);
+    gstCell.value = gstVal;
+    gstCell.numFmt = '#,##0.00';
+    gstCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
+    gstCell.font = { size: 11, color: { argb: COLORS.bodyFont } };
+    gstCell.alignment = { vertical: 'middle', horizontal: 'right' };
+    applyBorder(gstCell);
+
+    const totalCell = row.getCell(4);
+    totalCell.value = { formula: `B${gstRowNum}+C${gstRowNum}`, result: totalVal };
     totalCell.numFmt = '#,##0.00';
     totalCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.totalColFill } };
     totalCell.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
@@ -696,146 +606,35 @@ export const exportDailyBreakdownReportExcel = async ({
     applyBorder(totalCell);
 
     gstRowNum += 1;
-    return rowSum;
-  };
+  });
 
-  if (paymentFilter === 'all' || paymentFilter === 'cash') {
-    totalCashRowSum = addPaymentModeRow('Cash Sales', (g) => g.cashAmount, COLORS.evenRowFill);
-  }
-  if (paymentFilter === 'all' || paymentFilter === 'online') {
-    totalOnlineRowSum = addPaymentModeRow('Online Sales', (g) => g.onlineAmount, COLORS.oddRowFill);
-  }
+  const lastSlabRowNum = Math.max(firstSlabRowNum, gstRowNum - 1);
+  const gstGrandRow = gstSheet.getRow(gstRowNum);
+  gstGrandRow.height = 28;
+  const gstGrandLabel = gstGrandRow.getCell(1);
+  gstGrandLabel.value = 'Total';
+  gstGrandLabel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.grandTotalColFill } };
+  gstGrandLabel.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
+  gstGrandLabel.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  applyBorder(gstGrandLabel);
 
-  const lastPaymentRowNum = gstRowNum - 1;
-  const groupTotalRowNum = gstRowNum;
-  const groupTotalRow = gstSheet.getRow(groupTotalRowNum);
-  groupTotalRow.height = 26;
-  const groupTotalLabel = groupTotalRow.getCell(1);
-  groupTotalLabel.value = 'Total';
-  groupTotalLabel.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.totalRowFill } };
-  groupTotalLabel.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
-  groupTotalLabel.alignment = { vertical: 'middle', horizontal: 'left' };
-  applyBorder(groupTotalLabel);
-
-  let allGroupsCombinedTotal = 0;
-  gstGroups.forEach((grp, idx) => {
-    const colLetter = colToLetter(2 + idx);
-    const grpSum =
-      (paymentFilter === 'all' || paymentFilter === 'cash' ? grp.cashAmount : 0) +
-      (paymentFilter === 'all' || paymentFilter === 'online' ? grp.onlineAmount : 0);
-    allGroupsCombinedTotal += grpSum;
-
-    const cell = groupTotalRow.getCell(2 + idx);
-    cell.value = {
-      formula: `SUM(${colLetter}${firstPaymentRowNum}:${colLetter}${lastPaymentRowNum})`,
-      result: grpSum,
-    };
+  const styleGstTotalCell = (colIdx, colLetter, resultVal) => {
+    const cell = gstGrandRow.getCell(colIdx);
+    cell.value = gstSlabs.length > 0
+      ? { formula: `SUM(${colLetter}${firstSlabRowNum}:${colLetter}${lastSlabRowNum})`, result: resultVal }
+      : 0;
     cell.numFmt = '#,##0.00';
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.totalRowFill } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.grandTotalColFill } };
     cell.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
     cell.alignment = { vertical: 'middle', horizontal: 'right' };
     applyBorder(cell);
-  });
-
-  const grandSumResult = totalCashRowSum + totalOnlineRowSum;
-  const grandTotalColCell = groupTotalRow.getCell(gstTotalColIdx);
-  grandTotalColCell.value = {
-    formula: `SUM(${firstGrpColLetter}${groupTotalRowNum}:${lastGrpColLetter}${groupTotalRowNum})`,
-    result: grandSumResult,
   };
-  grandTotalColCell.numFmt = '#,##0.00';
-  grandTotalColCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.grandTotalColFill } };
-  grandTotalColCell.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
-  grandTotalColCell.alignment = { vertical: 'middle', horizontal: 'right' };
-  applyBorder(grandTotalColCell);
 
-  gstRowNum += 2;
+  styleGstTotalCell(2, 'B', Math.round(grandBasePrice * 100) / 100);
+  styleGstTotalCell(3, 'C', Math.round(grandGstAmount * 100) / 100);
+  styleGstTotalCell(4, 'D', Math.round(grandTotalAmount * 100) / 100);
 
-  // GST Calculation Section (Inclusive 5% GST: Base = Sales * 100 / 105, GST = Sales - Base)
-  const calcHeaderRow = gstSheet.getRow(gstRowNum);
-  calcHeaderRow.height = 24;
-  gstSheet.mergeCells(gstRowNum, 1, gstRowNum, 2);
-  calcHeaderRow.getCell(1).value = 'GST Calculation (Inclusive @ 5%)';
-  calcHeaderRow.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.headerFill } };
-  calcHeaderRow.getCell(1).font = { bold: true, size: 11, color: { argb: COLORS.headerFont } };
-  calcHeaderRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
-  applyBorder(calcHeaderRow.getCell(1));
-  applyBorder(calcHeaderRow.getCell(2));
-  gstRowNum += 1;
-
-  const baseSalesAmt = Math.round((allGroupsCombinedTotal * 100) / 105 * 100) / 100;
-  const gstAmt = Math.round((allGroupsCombinedTotal - baseSalesAmt) * 100) / 100;
-
-  const taxableRowNum = gstRowNum;
-  const taxableRow = gstSheet.getRow(taxableRowNum);
-  taxableRow.height = 22;
-  taxableRow.getCell(1).value = 'Taxable Sales (Incl. GST)';
-  taxableRow.getCell(1).font = { size: 11, color: { argb: COLORS.bodyFont } };
-  taxableRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
-  applyBorder(taxableRow.getCell(1));
-  taxableRow.getCell(2).value = {
-    formula: `SUMIF(${firstGrpColLetter}${taxStatusRowNum}:${lastGrpColLetter}${taxStatusRowNum},"Taxable",${firstGrpColLetter}${groupTotalRowNum}:${lastGrpColLetter}${groupTotalRowNum})`,
-    result: allGroupsCombinedTotal,
-  };
-  taxableRow.getCell(2).numFmt = '#,##0.00';
-  taxableRow.getCell(2).font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
-  taxableRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
-  applyBorder(taxableRow.getCell(2));
-  gstRowNum += 1;
-
-  const baseRowNum = gstRowNum;
-  const baseRow = gstSheet.getRow(baseRowNum);
-  baseRow.height = 22;
-  baseRow.getCell(1).value = `Sales for ${monthName} (Base Price)`;
-  baseRow.getCell(1).font = { size: 11, color: { argb: COLORS.bodyFont } };
-  baseRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
-  applyBorder(baseRow.getCell(1));
-  baseRow.getCell(2).value = {
-    formula: `ROUND(B${taxableRowNum}*100/105,2)`,
-    result: baseSalesAmt,
-  };
-  baseRow.getCell(2).numFmt = '#,##0.00';
-  baseRow.getCell(2).font = { size: 11, color: { argb: COLORS.bodyFont } };
-  baseRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
-  applyBorder(baseRow.getCell(2));
-  gstRowNum += 1;
-
-  const gstAmtRowNum = gstRowNum;
-  const gstAmtRow = gstSheet.getRow(gstAmtRowNum);
-  gstAmtRow.height = 22;
-  gstAmtRow.getCell(1).value = '(+) GST @ 5%';
-  gstAmtRow.getCell(1).font = { size: 11, color: { argb: COLORS.bodyFont } };
-  gstAmtRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
-  applyBorder(gstAmtRow.getCell(1));
-  gstAmtRow.getCell(2).value = {
-    formula: `B${taxableRowNum}-B${baseRowNum}`,
-    result: gstAmt,
-  };
-  gstAmtRow.getCell(2).numFmt = '#,##0.00';
-  gstAmtRow.getCell(2).font = { size: 11, color: { argb: COLORS.bodyFont } };
-  gstAmtRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
-  applyBorder(gstAmtRow.getCell(2));
-  gstRowNum += 1;
-
-  const totalWithGstRowNum = gstRowNum;
-  const totalWithGstRow = gstSheet.getRow(totalWithGstRowNum);
-  totalWithGstRow.height = 24;
-  totalWithGstRow.getCell(1).value = 'Total (Base + GST)';
-  totalWithGstRow.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.incomeFill } };
-  totalWithGstRow.getCell(1).font = { bold: true, size: 11, color: { argb: COLORS.incomeFont } };
-  totalWithGstRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left' };
-  applyBorder(totalWithGstRow.getCell(1));
-  totalWithGstRow.getCell(2).value = {
-    formula: `B${baseRowNum}+B${gstAmtRowNum}`,
-    result: allGroupsCombinedTotal,
-  };
-  totalWithGstRow.getCell(2).numFmt = '#,##0.00';
-  totalWithGstRow.getCell(2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.incomeTotalFill } };
-  totalWithGstRow.getCell(2).font = { bold: true, size: 11, color: { argb: COLORS.incomeFont } };
-  totalWithGstRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
-  applyBorder(totalWithGstRow.getCell(2));
-
-  gstSheet.views = [{ state: 'frozen', ySplit: taxStatusRowNum + 1, activeCell: 'A1' }];
+  gstSheet.views = [{ state: 'frozen', ySplit: gstHeaderRowNum, activeCell: 'A1' }];
 
   const dateStamp = new Date().toISOString().split('T')[0];
   const monthPart = sanitizeFilename(monthName);

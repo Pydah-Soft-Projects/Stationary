@@ -192,11 +192,17 @@ const AddStock = ({ products = [], setProducts, currentUser }) => {
     }
   }, [isSuperAdmin, currentUser]);
 
-  // Update selected product display
+  // Update selected product display & autofill GST %
   useEffect(() => {
     if (itemData.product) {
       const product = products.find(p => p._id === itemData.product);
       setSelectedProduct(product);
+      if (product) {
+        setItemData(prev => ({
+          ...prev,
+          gstPercent: Number(product.gstPercent) || 0,
+        }));
+      }
     } else {
       setSelectedProduct(null);
     }
