@@ -770,6 +770,22 @@ const StudentDue = ({ currentUser }) => {
       const paidStudents = totalEnrolled - totalPendingStudents;
       const branchStats = reportStats.branchStats || {};
 
+      // Per-year stats within each course/branch so each Year header shows only that year's counts
+      const yearStatsMap = {};
+      filteredForReport.forEach(record => {
+        const courseKey = record.student.course ? record.student.course.toUpperCase() : 'UNKNOWN COURSE';
+        const branchKey = record.student.branch ? record.student.branch.toUpperCase() : 'COMMON / NO BRANCH';
+        const yearKey = record.student.year ? `Year ${record.student.year}` : 'Unknown Year';
+        const statsKey = `${courseKey}||${branchKey}||${yearKey}`;
+        if (!yearStatsMap[statsKey]) yearStatsMap[statsKey] = { total: 0, paid: 0, unpaid: 0 };
+        yearStatsMap[statsKey].total += 1;
+        if ((record.pendingItems?.length || 0) > 0) {
+          yearStatsMap[statsKey].unpaid += 1;
+        } else {
+          yearStatsMap[statsKey].paid += 1;
+        }
+      });
+
       const isPaidView = reportFilters.paymentStatus === 'paid';
       const recordsToGroup = isPaidView ? filteredForReport : unpaidRecords;
 
@@ -887,12 +903,12 @@ const StudentDue = ({ currentUser }) => {
             const headerWidth = pdf.getTextWidth(headerText);
             pdf.text(headerText, 20, yPos);
 
-            // Move Branch Stats to the same row if enabled
-            if (reportFilters.includeSummary && branchStats[branch]) {
-              const b = branchStats[branch];
+            // Show per-year stats on the Year header row if summary is enabled
+            const yearStat = yearStatsMap[`${course}||${branch}||${year}`] || branchStats[branch];
+            if (reportFilters.includeSummary && yearStat) {
               pdf.setFontSize(9);
               pdf.setFont(undefined, 'normal');
-              const bStatsText = `(Total: ${b.total} | Paid: ${b.paid} | Unpaid: ${b.unpaid})`;
+              const bStatsText = `(Total: ${yearStat.total} | Paid: ${yearStat.paid} | Unpaid: ${yearStat.unpaid})`;
               // Small vertical adjustment (0.5mm) to visually center smaller text with larger header
               pdf.text(bStatsText, 20 + headerWidth + 5, yPos - 0.5);
             }

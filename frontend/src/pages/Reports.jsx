@@ -3,6 +3,7 @@ import { Search, Trash2, Receipt, Download, Eye, X, FileText, Calendar, Package,
 import { apiUrl } from '../utils/api';
 import { hasFullAccess } from '../utils/permissions';
 import { exportMonthlySaleReportExcel, exportDailyBreakdownReportExcel } from '../utils/reportExcelExport';
+import { normalizeAcademicYearLabel, getDefaultAcademicYear } from '../utils/academicYears';
 import jsPDF from 'jspdf';
 import { useReactToPrint } from 'react-to-print';
 
@@ -103,6 +104,7 @@ const Reports = ({ currentUser }) => {
   });
 
   const [reportFilters, setReportFilters] = useState({
+    academicYear: '',
     course: '',
     branch: '',
     year: '',
@@ -145,6 +147,20 @@ const Reports = ({ currentUser }) => {
 
   const isInitialMount = useRef(true);
 
+  const fetchAcademicKits = async () => {
+    try {
+      const res = await fetch(apiUrl('/api/products'));
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setAcademicKits(data.filter(p => p && p.isSet));
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to fetch academic kits:', err);
+    }
+  };
+
   useEffect(() => {
     fetchColleges();
     fetchTransactions();
@@ -153,6 +169,7 @@ const Reports = ({ currentUser }) => {
     fetchSettings();
     fetchStockEntries();
     fetchProducts();
+    fetchAcademicKits();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -235,14 +252,7 @@ const Reports = ({ currentUser }) => {
       fetchProducts(reportFilters.stockType);
     }
     if (showReportModal && reportType === 'day-end' && academicKits.length === 0) {
-      fetch(apiUrl('/api/products'))
-        .then(res => (res.ok ? res.json() : []))
-        .then(data => {
-          if (Array.isArray(data)) {
-            setAcademicKits(data.filter(p => p && p.isSet));
-          }
-        })
-        .catch(err => console.warn('Failed to fetch academic kits:', err));
+      fetchAcademicKits();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reportFilters.stockType, reportType, showReportModal]);
@@ -822,8 +832,24 @@ const Reports = ({ currentUser }) => {
     return Array.from(semSet).filter(s => !Number.isNaN(s) && s > 0).sort((a, b) => a - b);
   }, [academicCourses, transactions, reportFilters.course]);
 
+  const currentAcademicYear = useMemo(() => getDefaultAcademicYear(), []);
+
+  const reportAcademicYearOptions = useMemo(() => {
+    const aySet = new Set();
+    (academicKits || []).forEach(p => {
+      if (Array.isArray(p?.academicYears)) {
+        p.academicYears.forEach(ay => {
+          const norm = normalizeAcademicYearLabel(ay);
+          if (norm) aySet.add(norm);
+        });
+      }
+    });
+    return Array.from(aySet).sort();
+  }, [academicKits]);
+
   const reportKitOptions = useMemo(() => {
     const normAlnum = (val) => String(val || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const selectedAcademicYearNorm = reportFilters.academicYear ? normalizeAcademicYearLabel(reportFilters.academicYear) : '';
     const selectedCourseNorm = normAlnum(reportFilters.course);
     const selectedBranchNorm = normAlnum(reportFilters.branch);
     const selectedYearNum = reportFilters.year ? Number(reportFilters.year) : null;
@@ -832,6 +858,13 @@ const Reports = ({ currentUser }) => {
     return (academicKits || [])
       .filter(p => {
         if (!p || !p.isSet) return false;
+
+        if (selectedAcademicYearNorm) {
+          const pAcademicYears = (Array.isArray(p.academicYears) ? p.academicYears : [])
+            .map(ay => normalizeAcademicYearLabel(ay))
+            .filter(Boolean);
+          if (!pAcademicYears.includes(selectedAcademicYearNorm)) return false;
+        }
 
         if (selectedCourseNorm && p.forCourse) {
           const pCourseNorm = normAlnum(p.forCourse);
@@ -865,7 +898,7 @@ const Reports = ({ currentUser }) => {
         return true;
       })
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-  }, [academicKits, reportFilters.course, reportFilters.branch, reportFilters.year, reportFilters.semester]);
+  }, [academicKits, reportFilters.academicYear, reportFilters.course, reportFilters.branch, reportFilters.year, reportFilters.semester]);
 
   useEffect(() => {
     fetchTransactions();
@@ -1889,10 +1922,11 @@ const Reports = ({ currentUser }) => {
       yPos += 5;
     }
 
-    if (!isGeneral && (reportFilters.course || reportFilters.branch || reportFilters.year || reportFilters.semester || (reportFilters.selectedKits && reportFilters.selectedKits.length > 0))) {
+    if (!isGeneral && (reportFilters.academicYear || reportFilters.course || reportFilters.branch || reportFilters.year || reportFilters.semester || (reportFilters.selectedKits && reportFilters.selectedKits.length > 0))) {
       pdf.setFontSize(8);
       pdf.setFont(undefined, 'normal');
       const filterParts = [];
+      if (reportFilters.academicYear) filterParts.push(`Academic Year: ${reportFilters.academicYear}`);
       if (reportFilters.course) filterParts.push(`Course: ${reportFilters.course.toUpperCase()}`);
       if (reportFilters.branch) filterParts.push(`Branch: ${reportFilters.branch.toUpperCase()}`);
       if (reportFilters.year) filterParts.push(`Year: ${reportFilters.year}`);
@@ -2921,11 +2955,19 @@ const Reports = ({ currentUser }) => {
           if (reportFilters.semester) {
             reportTransactions = reportTransactions.filter(t => String(t.student?.semester || '').trim() === String(reportFilters.semester).trim());
           }
-          if (Array.isArray(reportFilters.selectedKits) && reportFilters.selectedKits.length > 0) {
-            const selectedKitIdSet = new Set(reportFilters.selectedKits.map(String));
-            const selectedKitNameSet = new Set(
-              academicKits
-                .filter(k => selectedKitIdSet.has(String(k._id)))
+          const targetKitList = Array.isArray(reportFilters.selectedKits) && reportFilters.selectedKits.length > 0
+            ? academicKits.filter(k => reportFilters.selectedKits.map(String).includes(String(k._id)))
+            : reportFilters.academicYear
+              ? academicKits.filter(k =>
+                  Array.isArray(k.academicYears) &&
+                  k.academicYears.some(ay => normalizeAcademicYearLabel(ay) === normalizeAcademicYearLabel(reportFilters.academicYear))
+                )
+              : [];
+
+          if (targetKitList.length > 0 || (Array.isArray(reportFilters.selectedKits) && reportFilters.selectedKits.length > 0) || reportFilters.academicYear) {
+            const targetKitIdSet = new Set(targetKitList.map(k => String(k._id)));
+            const targetKitNameSet = new Set(
+              targetKitList
                 .map(k => String(k.name || '').trim().toLowerCase())
                 .filter(Boolean)
             );
@@ -2934,7 +2976,7 @@ const Reports = ({ currentUser }) => {
                 const matchedItems = (trans.items || []).filter(item => {
                   const itemProdId = String(item.productId?._id || item.productId || item.product?._id || item.product || '');
                   const itemNameLower = String(item.name || '').trim().toLowerCase();
-                  return (itemProdId && selectedKitIdSet.has(itemProdId)) || (itemNameLower && selectedKitNameSet.has(itemNameLower));
+                  return (itemProdId && targetKitIdSet.has(itemProdId)) || (itemNameLower && targetKitNameSet.has(itemNameLower));
                 });
                 if (matchedItems.length === 0) return null;
                 if (matchedItems.length === (trans.items || []).length) return trans;
@@ -2970,6 +3012,7 @@ const Reports = ({ currentUser }) => {
               end: reportFilters.endDate,
             },
             filters: {
+              academicYear: reportFilters.academicYear,
               course: reportFilters.course,
               semester: reportFilters.semester,
               selectedKits: reportFilters.selectedKits,
@@ -4957,6 +5000,7 @@ const Reports = ({ currentUser }) => {
                             ...prev,
                             startDate: getTodayDate(),
                             endDate: getTodayDate(),
+                            academicYear: '',
                             branch: '',
                             year: '',
                             semester: '',
@@ -5102,6 +5146,21 @@ const Reports = ({ currentUser }) => {
                         </div>
                         {reportFilters.stockType === 'academic' && (
                           <>
+                            <div>
+                              <label className="block text-sm font-medium text-gray-700 mb-2">Academic Year</label>
+                              <select
+                                value={reportFilters.academicYear}
+                                onChange={(e) => setReportFilters({ ...reportFilters, academicYear: e.target.value, selectedKits: [] })}
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                              >
+                                <option value="">All Academic Years</option>
+                                {reportAcademicYearOptions.map(ay => (
+                                  <option key={ay} value={ay}>
+                                    {ay}{ay === currentAcademicYear ? ' (Current)' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                               <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-2">Course</label>
