@@ -4,6 +4,7 @@ const { Product } = require('../models/productModel'); // MongoDB Product
 const { Transaction } = require('../models/transactionModel'); // MongoDB Transaction
 const { normalizeStudentRow } = require('./sqlStudentController');
 const { productAppliesToStudent } = require('../utils/productApplicability');
+const { normalizeAcademicYearLabel } = require('../utils/academicYears');
 
 const DEFAULT_STUDENT_TABLE = 'students';
 
@@ -43,6 +44,7 @@ const getStudentDues = asyncHandler(async (req, res) => {
         branch,
         year,
         semester,
+        academicYear,
         search,
         kitId, // single kit filter (legacy)
         kitIds, // multiple kit filter
@@ -229,12 +231,19 @@ const getStudentDues = asyncHandler(async (req, res) => {
     try {
         // Execute SQL and Product Fetch in Parallel
         const fetchStart = Date.now();
-        const [sqlResult, allProducts] = await Promise.all([
+        const [sqlResult, fetchedProducts] = await Promise.all([
             pool.query(sql, sqlParams),
             Product.find(productQuery)
-                .select('_id name price isSet setItems forCourse forCourseId branch branchIds years year semesters applicabilityMode applicableStudents')
+                .select('_id name price isSet setItems forCourse forCourseId branch branchIds years year semesters academicYears applicabilityMode applicableStudents')
                 .lean()
         ]);
+        const targetAcademicYear = academicYear && academicYear !== 'all' ? normalizeAcademicYearLabel(academicYear) : '';
+        const allProducts = targetAcademicYear
+            ? fetchedProducts.filter(p =>
+                Array.isArray(p.academicYears) &&
+                p.academicYears.some(ay => normalizeAcademicYearLabel(ay) === targetAcademicYear)
+            )
+            : fetchedProducts;
         console.log(`[Dues] FetchData took ${Date.now() - fetchStart}ms`);
 
         const [rows] = sqlResult;
@@ -387,9 +396,9 @@ const getStudentDues = asyncHandler(async (req, res) => {
                 ...(studentIndividualItems[sid2] || [])
             ];
 
-            // Filter Applicable Products for *this* student
+            // Filter Applicable Products for *this* student (ignore kit academicYears batch check unless filtered explicitly above)
             const applicableProducts = allProducts.filter((product) =>
-                productAppliesToStudent(product, student)
+                productAppliesToStudent({ ...product, academicYears: [] }, student)
             );
 
             // Identify Missing items

@@ -4,6 +4,7 @@ import { Search, Eye, Users, ClipboardList, Building2, AlertCircle, Download, Re
 import { apiUrl } from '../utils/api';
 import jsPDF from 'jspdf';
 import { normalizeCourseName, hasViewAccess } from '../utils/permissions';
+import { normalizeAcademicYearLabel, getDefaultAcademicYear } from '../utils/academicYears';
 
 import useOnlineStatus from '../hooks/useOnlineStatus'; // Assuming this hook exists or we can use navigator.onLine check, but let's check imports in StudentDashboard
 // Actually StudentDashboard uses useOnlineStatus. Let's check if we need it here.
@@ -148,6 +149,7 @@ const StudentDue = ({ currentUser }) => {
 
   const [showReportModal, setShowReportModal] = useState(false);
   const [reportFilters, setReportFilters] = useState({
+    academicYear: '',
     course: '',
     branch: '',
     year: '',
@@ -515,6 +517,9 @@ const StudentDue = ({ currentUser }) => {
         : (product.branch ? [product.branch] : [])).map(b => normalizeValue(b)),
       _years: getProductYears(product),
       _semesters: product.semesters || [],
+      _academicYears: (Array.isArray(product.academicYears) ? product.academicYears : [])
+        .map(ay => normalizeAcademicYearLabel(ay))
+        .filter(Boolean),
       _key: getItemKey(product.name),
       _applicabilityMode: product.applicabilityMode || 'rules',
       _applicableStudents: new Set((product.applicableStudents || []).map(String)),
@@ -553,6 +558,21 @@ const StudentDue = ({ currentUser }) => {
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [normalizedProducts, dueFilters.course, dueFilters.year, dueFilters.branch, dueFilters.semester]);
 
+  const currentAcademicYear = useMemo(() => getDefaultAcademicYear(), []);
+
+  const reportAcademicYearOptions = useMemo(() => {
+    const aySet = new Set();
+    (products || []).forEach(p => {
+      if (Array.isArray(p?.academicYears)) {
+        p.academicYears.forEach(ay => {
+          const norm = normalizeAcademicYearLabel(ay);
+          if (norm) aySet.add(norm);
+        });
+      }
+    });
+    return Array.from(aySet).sort();
+  }, [products]);
+
   const reportKitOptions = useMemo(() => {
     // Replicate same logic for report filters
     const selectedCourseObj = courses.find(c => String(c.id) === String(reportFilters.course) || (c.displayName || c.name) === reportFilters.course);
@@ -560,11 +580,13 @@ const StudentDue = ({ currentUser }) => {
     const selectedYear = Number(reportFilters.year);
     const selectedBranch = reportFilters.branch ? normalizeValue(reportFilters.branch) : null;
     const selectedSemester = reportFilters.semester ? Number(reportFilters.semester) : null;
+    const selectedAcademicYear = reportFilters.academicYear ? normalizeAcademicYearLabel(reportFilters.academicYear) : '';
 
     return normalizedProducts
       .filter(p => {
         if (!p.isSet) return false;
 
+        if (selectedAcademicYear && !(p._academicYears || []).includes(selectedAcademicYear)) return false;
         if (selectedCourse && p._normalizedCourse && p._normalizedCourse !== selectedCourse) return false;
         if (!Number.isNaN(selectedYear) && selectedYear > 0 && p._years.length > 0 && !p._years.includes(selectedYear)) return false;
         if (selectedBranch && p._normalizedBranches.length > 0 && !p._normalizedBranches.includes(selectedBranch)) return false;
@@ -576,7 +598,7 @@ const StudentDue = ({ currentUser }) => {
         return true;
       })
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [normalizedProducts, reportFilters.course, reportFilters.year, reportFilters.branch, reportFilters.semester]);
+  }, [normalizedProducts, reportFilters.academicYear, reportFilters.course, reportFilters.year, reportFilters.branch, reportFilters.semester]);
 
   // Pre-normalize student data
   // normalizedStudents removed
@@ -681,6 +703,7 @@ const StudentDue = ({ currentUser }) => {
   const handleGenerateReport = () => {
     // Initialize report filters with current dueFilters
     setReportFilters({
+      academicYear: '',
       course: dueFilters.course || '',
       branch: dueFilters.branch || '',
       year: dueFilters.year || '',
@@ -710,6 +733,7 @@ const StudentDue = ({ currentUser }) => {
         branch: reportFilters.branch,
         year: reportFilters.year,
         semester: reportFilters.semester,
+        ...(reportFilters.academicYear ? { academicYear: reportFilters.academicYear } : {}),
         ...(reportFilters.selectedStatuses && reportFilters.selectedStatuses.length > 0
           ? { studentStatuses: reportFilters.selectedStatuses.join(',') }
           : {}),
@@ -880,8 +904,12 @@ const StudentDue = ({ currentUser }) => {
             const yearNum = parseInt(year.replace(/\D/g, ''));
             
             // Find kits matching this specific group (Branch, Course, Year)
+            const selectedAcademicYearNorm = reportFilters.academicYear
+              ? normalizeAcademicYearLabel(reportFilters.academicYear)
+              : '';
             const allMatchingKits = normalizedProducts.filter(p => {
               if (!p.isSet) return false;
+              if (selectedAcademicYearNorm && !(p._academicYears || []).includes(selectedAcademicYearNorm)) return false;
               if (normalizeValue(course) !== p._normalizedCourse) return false;
               
               const isCommonBranch = branchNorm === 'common / no branch' || branchNorm === 'common';
@@ -1586,6 +1614,22 @@ const StudentDue = ({ currentUser }) => {
             <div className="p-6 space-y-6">
               <div className="space-y-4">
                 <p className="text-sm text-gray-600 mb-4">Configure filters and options for the student due report</p>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Academic Year</label>
+                  <select
+                    value={reportFilters.academicYear}
+                    onChange={(e) => setReportFilters({ ...reportFilters, academicYear: e.target.value, selectedKits: [] })}
+                    className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                  >
+                    <option value="">All Academic Years</option>
+                    {reportAcademicYearOptions.map(ay => (
+                      <option key={ay} value={ay}>
+                        {ay}{ay === currentAcademicYear ? ' (Current)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Course</label>
