@@ -686,3 +686,142 @@ export const exportDailyBreakdownReportExcel = async ({
   const filterPart = paymentFilter !== 'all' ? `_${paymentFilter}` : '';
   await downloadWorkbook(workbook, `Daily_Breakdown_${monthPart}${dateRangePart}${warehousePart}${filterPart}_${dateStamp}.xlsx`);
 };
+
+export const exportStockReportExcel = async ({
+  rows = [],
+  mode = 'daily',
+  periodLabel = '',
+  warehouseName = '',
+}) => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet(mode === 'daily' ? 'Daily Stock Report' : 'Monthly Stock Report');
+
+  const totalCols = 7;
+  sheet.getColumn(1).width = 8;
+  sheet.getColumn(2).width = 36;
+  sheet.getColumn(3).width = 16;
+  sheet.getColumn(4).width = 16;
+  sheet.getColumn(5).width = 16;
+  sheet.getColumn(6).width = 16;
+  sheet.getColumn(7).width = 18;
+
+  let rowNum = 1;
+
+  sheet.mergeCells(rowNum, 1, rowNum, totalCols);
+  const titleRow = sheet.getRow(rowNum);
+  titleRow.height = 26;
+  const titleCell = sheet.getCell(rowNum, 1);
+  const modeLabel = mode === 'daily' ? 'Daily' : 'Month Wise';
+  titleCell.value = warehouseName
+    ? `Stock Report (${modeLabel}) - ${periodLabel} (${warehouseName})`
+    : `Stock Report (${modeLabel}) - ${periodLabel}`;
+  titleCell.font = { bold: true, size: 14, color: { argb: COLORS.bodyFont } };
+  titleCell.alignment = { vertical: 'middle', horizontal: 'left' };
+  rowNum += 1;
+
+  sheet.mergeCells(rowNum, 1, rowNum, totalCols);
+  const subRow = sheet.getRow(rowNum);
+  subRow.height = 18;
+  const subCell = sheet.getCell(rowNum, 1);
+  subCell.value = `Opening Stock + Stock Inward - Sales Outward = Closing Stock`;
+  subCell.font = { size: 10, color: { argb: 'FF6B7280' } };
+  subCell.alignment = { vertical: 'middle', horizontal: 'left' };
+  rowNum += 2;
+
+  const headerRow = sheet.getRow(rowNum);
+  headerRow.height = 26;
+  headerRow.values = ['S.No', 'Product Name', 'Opening Stock', 'Stock Inward', 'Sales Outward', 'Closing Stock', 'Current Live Stock'];
+  styleHeaderRow(headerRow, totalCols);
+  headerRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+  headerRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'left' };
+  [3, 4, 5, 6, 7].forEach((c) => {
+    headerRow.getCell(c).alignment = { vertical: 'middle', horizontal: 'center' };
+  });
+  const headerRowNum = rowNum;
+  rowNum += 1;
+
+  const firstDataRowNum = rowNum;
+  let totalOpening = 0;
+  let totalInward = 0;
+  let totalOutward = 0;
+  let totalClosing = 0;
+  let totalLive = 0;
+
+  rows.forEach((item, index) => {
+    const row = sheet.getRow(rowNum);
+    const rowFill = index % 2 === 0 ? COLORS.evenRowFill : COLORS.oddRowFill;
+    row.height = 24;
+
+    totalOpening += item.openingStock;
+    totalInward += item.inward;
+    totalOutward += item.outward;
+    totalClosing += item.closingStock;
+    totalLive += item.currentStock;
+
+    const snoCell = row.getCell(1);
+    snoCell.value = index + 1;
+    snoCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
+    snoCell.font = { size: 11, color: { argb: COLORS.bodyFont } };
+    snoCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    applyBorder(snoCell);
+
+    const nameCell = row.getCell(2);
+    nameCell.value = item.name;
+    nameCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowFill } };
+    nameCell.font = { size: 11, color: { argb: COLORS.bodyFont } };
+    nameCell.alignment = { vertical: 'middle', horizontal: 'left' };
+    applyBorder(nameCell);
+
+    const styleNumCell = (colIdx, val, color = COLORS.bodyFont, bold = false, fillOverride = null) => {
+      const cell = row.getCell(colIdx);
+      cell.value = val;
+      cell.numFmt = '#,##0';
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fillOverride || rowFill } };
+      cell.font = { bold, size: 11, color: { argb: val === 0 ? COLORS.mutedFont : color } };
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      applyBorder(cell);
+    };
+
+    styleNumCell(3, item.openingStock);
+    styleNumCell(4, item.inward, 'FF15803D', item.inward > 0);
+    styleNumCell(5, item.outward, 'FFB91C1C', item.outward > 0);
+    styleNumCell(6, item.closingStock, COLORS.bodyFont, true, COLORS.totalColFill);
+    styleNumCell(7, item.currentStock, 'FF1D4ED8', false);
+
+    rowNum += 1;
+  });
+
+  const lastDataRowNum = Math.max(firstDataRowNum, rowNum - 1);
+  const grandRow = sheet.getRow(rowNum);
+  grandRow.height = 26;
+  sheet.mergeCells(rowNum, 1, rowNum, 2);
+  grandRow.getCell(1).value = 'GRAND TOTAL';
+  styleSummaryLabelCell(grandRow.getCell(1), COLORS.grandTotalColFill, COLORS.bodyFont);
+  applyBorder(grandRow.getCell(2));
+
+  const totalsMap = [
+    { col: 3, letter: 'C', val: totalOpening },
+    { col: 4, letter: 'D', val: totalInward },
+    { col: 5, letter: 'E', val: totalOutward },
+    { col: 6, letter: 'F', val: totalClosing },
+    { col: 7, letter: 'G', val: totalLive },
+  ];
+  totalsMap.forEach(({ col, letter, val }) => {
+    const cell = grandRow.getCell(col);
+    cell.value = rows.length > 0
+      ? { formula: `SUM(${letter}${firstDataRowNum}:${letter}${lastDataRowNum})`, result: val }
+      : 0;
+    cell.numFmt = '#,##0';
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: COLORS.grandTotalColFill } };
+    cell.font = { bold: true, size: 11, color: { argb: COLORS.bodyFont } };
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    applyBorder(cell);
+  });
+
+  sheet.views = [{ state: 'frozen', ySplit: headerRowNum, activeCell: 'A1' }];
+
+  const dateStamp = new Date().toISOString().split('T')[0];
+  const periodPart = sanitizeFilename(periodLabel || modeLabel);
+  const warehousePart = warehouseName ? `_${sanitizeFilename(warehouseName)}` : '';
+  await downloadWorkbook(workbook, `Stock_Report_${modeLabel}_${periodPart}${warehousePart}_${dateStamp}.xlsx`);
+};
