@@ -260,10 +260,12 @@ export const exportDailyBreakdownReportExcel = async ({
     dateRangeText,
   } = report;
 
-  // Sort items alphabetically by Item Name
-  const sortedItems = [...items].sort((a, b) =>
-    a.localeCompare(b, undefined, { sensitivity: 'base' })
-  );
+  // Sort items by GST % descending (e.g. 5% first, then 0%), then alphabetically by Item Name
+  const sortedItems = [...items].sort((a, b) => {
+    const gstDiff = (Number(getProductGst(b)) || 0) - (Number(getProductGst(a)) || 0);
+    if (gstDiff !== 0) return gstDiff;
+    return a.localeCompare(b, undefined, { sensitivity: 'base' });
+  });
 
   // Columns: S.No (1), Item Name (2), Price (3), GST % (4), Days (5..4+days.length), TOTAL, BASE PRICE, GST, TOTAL AMOUNT
   const totalCols = 4 + days.length + 4;

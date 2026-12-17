@@ -416,6 +416,24 @@ const SaleReport = ({ currentUser }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, monthlyReportSubTab, monthlyStats]);
 
+  // Get product price for an item name
+  const getProductPrice = useCallback((itemName) => {
+    if (!itemName || !products.length) return 0;
+    const product = products.find(p =>
+      p.name && p.name.toLowerCase().trim() === itemName.toLowerCase().trim()
+    );
+    return product ? (product.price || 0) : 0;
+  }, [products]);
+
+  // Get product GST % for an item name
+  const getProductGst = useCallback((itemName) => {
+    if (!itemName || !products.length) return 0;
+    const product = products.find(p =>
+      p.name && p.name.toLowerCase().trim() === itemName.toLowerCase().trim()
+    );
+    return Number(product?.gstPercent) || 0;
+  }, [products]);
+
   // Enhanced Monthly Sales Report - Comprehensive table with all items and months
   const comprehensiveMonthlyReport = useMemo(() => {
     const allTransactions = revenueEligibleTransactions;
@@ -471,9 +489,13 @@ const SaleReport = ({ currentUser }) => {
       }
     });
 
-    // Convert to sorted arrays
+    // Convert to sorted arrays (sort by GST % descending, then alphabetically)
     const sortedMonths = Array.from(allMonthsSet).sort((a, b) => a.localeCompare(b));
-    const sortedItems = Array.from(itemMonthMap.keys()).sort();
+    const sortedItems = Array.from(itemMonthMap.keys()).sort((a, b) => {
+      const gstDiff = (getProductGst(b) || 0) - (getProductGst(a) || 0);
+      if (gstDiff !== 0) return gstDiff;
+      return a.localeCompare(b, undefined, { sensitivity: 'base' });
+    });
 
     // Calculate monthly totals (quantities)
     sortedMonths.forEach(monthKey => {
@@ -503,25 +525,7 @@ const SaleReport = ({ currentUser }) => {
       monthlyTransferRevenue,
       monthlyTotals,
     };
-  }, [revenueEligibleTransactions, getReportDate, calculateDayEndSales]);
-
-  // Get product price for an item name
-  const getProductPrice = useCallback((itemName) => {
-    if (!itemName || !products.length) return 0;
-    const product = products.find(p =>
-      p.name && p.name.toLowerCase().trim() === itemName.toLowerCase().trim()
-    );
-    return product ? (product.price || 0) : 0;
-  }, [products]);
-
-  // Get product GST % for an item name
-  const getProductGst = useCallback((itemName) => {
-    if (!itemName || !products.length) return 0;
-    const product = products.find(p =>
-      p.name && p.name.toLowerCase().trim() === itemName.toLowerCase().trim()
-    );
-    return Number(product?.gstPercent) || 0;
-  }, [products]);
+  }, [revenueEligibleTransactions, getReportDate, calculateDayEndSales, getProductGst]);
 
   // Calculate daily breakdown with items as rows and days as columns for selected month or date range
   const dailyBreakdownReport = useMemo(() => {
@@ -627,11 +631,13 @@ const SaleReport = ({ currentUser }) => {
       }
     });
 
-    // Convert to sorted arrays (sort items alphabetically)
+    // Convert to sorted arrays (sort by GST % descending, then alphabetically)
     const sortedDays = Array.from(allDays).sort((a, b) => a.localeCompare(b));
-    const sortedItems = Array.from(allItems).sort((a, b) =>
-      a.localeCompare(b, undefined, { sensitivity: 'base' })
-    );
+    const sortedItems = Array.from(allItems).sort((a, b) => {
+      const gstDiff = (getProductGst(b) || 0) - (getProductGst(a) || 0);
+      if (gstDiff !== 0) return gstDiff;
+      return a.localeCompare(b, undefined, { sensitivity: 'base' });
+    });
 
     // Format day names
     const dayNames = sortedDays.map(dayKey => {
@@ -715,7 +721,7 @@ const SaleReport = ({ currentUser }) => {
       ),
       dateRangeText,
     };
-  }, [selectedMonthForDaily, monthlyStats, dailyPaymentFilter, dailyStartDate, dailyEndDate, getProductPrice]);
+  }, [selectedMonthForDaily, monthlyStats, dailyPaymentFilter, dailyStartDate, dailyEndDate, getProductPrice, getProductGst]);
 
   const warehouseName = selectedCollegeData?.name || '';
 
