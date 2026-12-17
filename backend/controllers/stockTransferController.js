@@ -20,7 +20,7 @@ const getColleges = asyncHandler(async (req, res) => {
   let query = College.find(filter);
 
   if (withStock === 'true') {
-    query = query.populate('stock.product', 'name price category');
+    query = query.populate('stock.product', 'name price category gstPercent');
   }
 
   const colleges = await query.sort({ name: 1 });
@@ -35,7 +35,7 @@ const getColleges = asyncHandler(async (req, res) => {
  */
 const getCollegeStock = asyncHandler(async (req, res) => {
   const college = await College.findById(req.params.id)
-    .populate('stock.product', 'name price category');
+    .populate('stock.product', 'name price category gstPercent');
 
   if (!college) {
     res.status(404);
@@ -64,7 +64,7 @@ const getCollegeStock = asyncHandler(async (req, res) => {
  */
 const getCollegeStockAll = asyncHandler(async (req, res) => {
   const college = await College.findById(req.params.id)
-    .populate('stock.product', 'name price category stock');
+    .populate('stock.product', 'name price category stock gstPercent');
 
   if (!college) {
     res.status(404);
