@@ -3,6 +3,7 @@ const { getMySqlPool } = require('../config/mysql');
 const { User } = require('../models/userModel');
 const { AcademicConfig } = require('../models/academicConfigModel');
 const { Transaction } = require('../models/transactionModel');
+const { getExpectedStudyYearForStudent } = require('../utils/academicYears');
 
 const DEFAULT_STUDENT_TABLE = 'students';
 
@@ -50,28 +51,38 @@ const normalizeStudentRow = (row) => {
 
   const preferredId = pin || secondaryId;
 
+  let parsedStudentData = null;
+  if (row?.student_data) {
+    try {
+      parsedStudentData = typeof row.student_data === 'string' ? JSON.parse(row.student_data) : row.student_data;
+    } catch {
+      // ignore malformed student_data JSON
+    }
+  }
+
   const course = deriveValue(row, ['course', 'course_name', 'courseName', 'program', 'programme'], 'N/A');
   const courseId = deriveValue(row, ['course_id', 'courseId', 'program_id', 'programId'], null);
-  const yearValue = deriveValue(row, ['year', 'year_of_study', 'yearOfStudy', 'current_year', 'stud_year', 'semester_year'], null);
-  const semesterValue = deriveValue(row, ['semester', 'current_semester', 'semester_no', 'sem', 'sem_no'], null);
+  const yearValue =
+    deriveValue(row, ['year', 'year_of_study', 'yearOfStudy', 'current_year', 'stud_year', 'semester_year'], null) ??
+    deriveValue(parsedStudentData || {}, ['current_year', 'currentYear', 'Current Academic Year', 'year'], null) ??
+    deriveValue(parsedStudentData?.registrationFormData || {}, ['currentYear', 'current_year'], null);
+  const semesterValue =
+    deriveValue(row, ['semester', 'current_semester', 'semester_no', 'sem', 'sem_no'], null) ??
+    deriveValue(parsedStudentData || {}, ['current_semester', 'currentSemester', 'Current Semester', 'semester'], null) ??
+    deriveValue(parsedStudentData?.registrationFormData || {}, ['currentSemester', 'current_semester', 'semester'], null);
   const branch = deriveValue(row, ['branch', 'department', 'dept', 'department_name'], 'N/A');
   const branchId = deriveValue(row, ['branch_id', 'branchId', 'dept_id', 'department_id', 'departmentId'], null);
   const batch = deriveValue(row, ['batch', 'academic_year', 'academicYear', 'admission_batch', 'admissionBatch'], null);
   const status = deriveValue(row, ['status', 'admission_status', 'admissionStatus', 'student_status', 'studentStatus', 'admission_state'], null);
   const phoneNumber = deriveValue(row, ['student_mobile', 'parent_mobile1', 'parent_mobile2', 'mobile', 'phone', 'contact'], '');
   let quota = deriveValue(row, ['quota', 'stud_type', 'studType'], null);
-  if (!quota && row?.student_data) {
-    try {
-      const sd = typeof row.student_data === 'string' ? JSON.parse(row.student_data) : row.student_data;
-      quota = sd?.courseInfo?.quota || sd?.leadData?.quota || sd?.quota || null;
-    } catch {
-      // ignore malformed student_data JSON
-    }
+  if (!quota && parsedStudentData) {
+    quota = parsedStudentData?.courseInfo?.quota || parsedStudentData?.leadData?.quota || parsedStudentData?.quota || null;
   }
 
   // Helper to normalize Year/Sem (handles Roman Numerals common in Indian colleges)
   const normalizeAcademicUnit = (val) => {
-    if (val === null || val === undefined) return null;
+    if (val === null || val === undefined || String(val).trim() === '') return null;
     const s = String(val).trim().toUpperCase();
     if (s === 'I' || s === '1') return 1;
     if (s === 'II' || s === '2') return 2;
@@ -81,8 +92,18 @@ const normalizeStudentRow = (row) => {
     return isNaN(num) ? s : num;
   };
 
-  const year = normalizeAcademicUnit(yearValue) || yearValue; // Fallback to raw if logic fails
-  const semester = normalizeAcademicUnit(semesterValue) || semesterValue;
+  let year = normalizeAcademicUnit(yearValue) ?? (yearValue || null);
+  if ((year === null || year === undefined || year === '') && batch) {
+    const inferredYear = getExpectedStudyYearForStudent({ batch: String(batch).trim() });
+    if (inferredYear && inferredYear >= 1) {
+      year = inferredYear;
+    }
+  }
+
+  let semester = normalizeAcademicUnit(semesterValue) ?? (semesterValue || null);
+  if ((semester === null || semester === undefined || semester === '') && year !== null && year !== undefined && year !== '') {
+    semester = 1;
+  }
 
   return {
     id: id ?? preferredId ?? `${name}-${course}`,
