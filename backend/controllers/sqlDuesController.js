@@ -144,8 +144,8 @@ const getStudentDues = asyncHandler(async (req, res) => {
         }
 
         const placeholders = branchOptions.map(() => '?').join(',');
-        conditions.push(`(branch IN (${placeholders}) OR branch LIKE ? OR ? LIKE CONCAT('%', branch, '%'))`);
-        params.push(...branchOptions, `%${bLower}%`, bLower);
+        conditions.push(`LOWER(TRIM(branch)) IN (${placeholders})`);
+        params.push(...branchOptions);
     }
     const targetYearNum = parseAcademicUnitNumber(year);
     const targetSemesterNum = parseAcademicUnitNumber(semester);
