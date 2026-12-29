@@ -396,13 +396,6 @@ const AddStock = ({ products = [], setProducts, currentUser }) => {
       return;
     }
 
-    // Check for duplicate in list
-    if (addedItems.some(item => item.product === itemData.product)) {
-      setStatusMsg({ type: 'error', message: 'This product is already in the list.' });
-      setTimeout(() => setStatusMsg({ type: '', message: '' }), 2000);
-      return;
-    }
-
     const productObj = products.find(p => p._id === itemData.product);
 
     const itemQty = Number(itemData.quantity);
