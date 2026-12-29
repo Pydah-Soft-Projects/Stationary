@@ -447,23 +447,23 @@ const SubAdminModal = ({ isOpen, onClose, onSave, subAdmin, availableRoles = [] 
                 <span className="text-xs font-semibold px-2.5 py-1 bg-blue-100 text-blue-800 rounded-lg whitespace-nowrap">
                   HRMS Employee
                 </span>
-                {!subAdmin?.id && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEmployeeInfo(null);
-                      setIsHrmsEmployee(false);
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmployeeInfo(null);
+                    setIsHrmsEmployee(false);
+                    setEmpNo('');
+                    if (!subAdmin?.id) {
                       setName('');
-                      setEmpNo('');
-                    }}
-                    className="text-xs font-semibold px-2.5 py-1 bg-white border border-gray-300 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-                  >
-                    Clear
-                  </button>
-                )}
+                    }
+                  }}
+                  className="text-xs font-semibold px-2.5 py-1 bg-white border border-gray-300 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+                >
+                  Clear
+                </button>
               </div>
             </div>
-          ) : !subAdmin?.id && (
+          ) : (
             <div className="mb-6 p-4 bg-slate-50 border border-slate-200 rounded-2xl">
               <label className="block text-xs font-semibold text-gray-700 mb-1.5 flex items-center gap-1.5">
                 <Search size={14} className="text-blue-600" />
