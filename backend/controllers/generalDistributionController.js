@@ -59,7 +59,18 @@ function mergeByItemReport(itemDistributionCounts, itemAuthRecipientStats) {
     }
 
     const recipients = (row.recipients || [])
-      .map((r) => ({ name: r.name, quantity: r.quantity || 0 }))
+      .map((r) => ({
+        name: r.name,
+        quantity: r.quantity || 0,
+        distributions: (r.distributions || [])
+          .map((d) => ({
+            distributionId: d.distributionId,
+            date: d.date || null,
+            quantity: d.quantity || 0,
+            remarks: d.remarks || '',
+          }))
+          .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0)),
+      }))
       .sort((a, b) => b.quantity - a.quantity);
 
     const authTotal = recipients.reduce((s, r) => s + r.quantity, 0);
@@ -354,6 +365,8 @@ const getDistributionReportsSummary = asyncHandler(async (req, res) => {
                 distributionId: '$_id',
               },
               quantity: { $sum: '$items.quantity' },
+              distributionDate: { $first: { $ifNull: ['$distributionDate', '$createdAt'] } },
+              remarks: { $first: { $ifNull: ['$remarks', ''] } },
             },
           },
           {
@@ -365,6 +378,14 @@ const getDistributionReportsSummary = asyncHandler(async (req, res) => {
               },
               quantity: { $sum: '$quantity' },
               distributionIds: { $addToSet: '$_id.distributionId' },
+              distributions: {
+                $push: {
+                  distributionId: '$_id.distributionId',
+                  date: '$distributionDate',
+                  quantity: '$quantity',
+                  remarks: '$remarks',
+                },
+              },
             },
           },
           { $sort: { quantity: -1 } },
@@ -372,7 +393,11 @@ const getDistributionReportsSummary = asyncHandler(async (req, res) => {
             $group: {
               _id: { itemName: '$_id.itemName', authorizedBy: '$_id.authorizedBy' },
               recipients: {
-                $push: { name: '$_id.recipientName', quantity: '$quantity' },
+                $push: {
+                  name: '$_id.recipientName',
+                  quantity: '$quantity',
+                  distributions: '$distributions',
+                },
               },
               totalItemQuantity: { $sum: '$quantity' },
               distributionIds: { $push: '$distributionIds' },

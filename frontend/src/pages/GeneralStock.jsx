@@ -2331,6 +2331,7 @@ const ReportBreakdownTable = ({
 const ItemReportBreakdownTable = ({ rows }) => {
     const [expandedItems, setExpandedItems] = useState(() => new Set());
     const [expandedAuth, setExpandedAuth] = useState(() => new Set());
+    const [expandedRecipient, setExpandedRecipient] = useState(() => new Set());
 
     const toggleItem = (itemName) => {
         const key = `item:${itemName}`;
@@ -2345,6 +2346,16 @@ const ItemReportBreakdownTable = ({ rows }) => {
     const toggleAuth = (itemName, authorizedBy) => {
         const key = `item:${itemName}|auth:${authorizedBy}`;
         setExpandedAuth((prev) => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+    };
+
+    const toggleRecipient = (itemName, authorizedBy, recipientName) => {
+        const key = `item:${itemName}|auth:${authorizedBy}|rec:${recipientName}`;
+        setExpandedRecipient((prev) => {
             const next = new Set(prev);
             if (next.has(key)) next.delete(key);
             else next.add(key);
@@ -2466,18 +2477,85 @@ const ItemReportBreakdownTable = ({ rows }) => {
                                                                 </span>
                                                             </div>
                                                             {isAuthOpen && canExpandAuth && (
-                                                                <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 px-3 pb-3 pl-9 bg-slate-50/80">
-                                                                    {recipients.map((r, idx) => (
-                                                                        <li
-                                                                            key={`${r.name}-${idx}`}
-                                                                            className="flex justify-between gap-3 text-sm bg-white border border-gray-200 rounded-lg px-3 py-2"
-                                                                        >
-                                                                            <span className="text-gray-800 truncate">{r.name}</span>
-                                                                            <span className="tabular-nums font-medium text-gray-900 shrink-0">
-                                                                                {r.quantity}
-                                                                            </span>
-                                                                        </li>
-                                                                    ))}
+                                                                <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 items-start px-3 pb-3 pl-9 bg-slate-50/80">
+                                                                    {recipients.map((r, idx) => {
+                                                                        const recKey = `item:${itemName}|auth:${auth.authorizedBy}|rec:${r.name}`;
+                                                                        const isRecOpen = expandedRecipient.has(recKey);
+                                                                        const distributions = r.distributions || [];
+                                                                        const canExpandRec = distributions.length > 0;
+
+                                                                        return (
+                                                                            <li
+                                                                                key={`${r.name}-${idx}`}
+                                                                                className={`text-sm bg-white border border-gray-200 rounded-lg px-3 py-2 ${isRecOpen && canExpandRec ? 'sm:col-span-2 lg:col-span-3' : ''}`}
+                                                                            >
+                                                                                <div
+                                                                                    role={canExpandRec ? 'button' : undefined}
+                                                                                    tabIndex={canExpandRec ? 0 : undefined}
+                                                                                    aria-expanded={canExpandRec ? isRecOpen : undefined}
+                                                                                    onClick={(e) => {
+                                                                                        e.stopPropagation();
+                                                                                        if (canExpandRec) toggleRecipient(itemName, auth.authorizedBy, r.name);
+                                                                                    }}
+                                                                                    onKeyDown={(e) => {
+                                                                                        if (!canExpandRec) return;
+                                                                                        if (e.key === 'Enter' || e.key === ' ') {
+                                                                                            e.preventDefault();
+                                                                                            e.stopPropagation();
+                                                                                            toggleRecipient(itemName, auth.authorizedBy, r.name);
+                                                                                        }
+                                                                                    }}
+                                                                                    className={`flex items-center justify-between gap-2 ${canExpandRec ? 'cursor-pointer select-none' : ''}`}
+                                                                                >
+                                                                                    <span className="flex items-center gap-1.5 min-w-0">
+                                                                                        {canExpandRec && (
+                                                                                            <span className="text-gray-400 shrink-0" aria-hidden>
+                                                                                                {isRecOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                                                                            </span>
+                                                                                        )}
+                                                                                        <span className={`text-gray-800 ${isRecOpen ? 'font-medium whitespace-normal break-words' : 'truncate'}`}>{r.name}</span>
+                                                                                    </span>
+                                                                                    <span className="tabular-nums font-medium text-gray-900 shrink-0">
+                                                                                        {r.quantity}
+                                                                                    </span>
+                                                                                </div>
+                                                                                {isRecOpen && canExpandRec && (
+                                                                                    <div className="mt-2 pt-2 border-t border-gray-100 overflow-x-auto">
+                                                                                        <table className="w-full text-xs">
+                                                                                            <thead>
+                                                                                                <tr className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide border-b border-gray-100">
+                                                                                                    <th className="text-left py-1 pr-3 whitespace-nowrap">Date</th>
+                                                                                                    <th className="text-left py-1 pr-3">Purpose</th>
+                                                                                                    <th className="text-right py-1 whitespace-nowrap">Qty</th>
+                                                                                                </tr>
+                                                                                            </thead>
+                                                                                            <tbody className="divide-y divide-gray-50">
+                                                                                                {distributions.map((d, dIdx) => (
+                                                                                                    <tr key={d.distributionId || dIdx} className="text-gray-600">
+                                                                                                        <td className="py-1.5 pr-3 whitespace-nowrap align-top">
+                                                                                                            {d.date
+                                                                                                                ? new Date(d.date).toLocaleDateString('en-IN', {
+                                                                                                                      day: '2-digit',
+                                                                                                                      month: 'short',
+                                                                                                                      year: 'numeric',
+                                                                                                                  })
+                                                                                                                : '—'}
+                                                                                                        </td>
+                                                                                                        <td className="py-1.5 pr-3 text-gray-700 whitespace-normal break-words align-top">
+                                                                                                            {d.remarks && d.remarks.trim() ? d.remarks : '—'}
+                                                                                                        </td>
+                                                                                                        <td className="py-1.5 text-right tabular-nums font-medium text-gray-800 whitespace-nowrap align-top">
+                                                                                                            {d.quantity}
+                                                                                                        </td>
+                                                                                                    </tr>
+                                                                                                ))}
+                                                                                            </tbody>
+                                                                                        </table>
+                                                                                    </div>
+                                                                                )}
+                                                                            </li>
+                                                                        );
+                                                                    })}
                                                                 </ul>
                                                             )}
                                                         </div>
